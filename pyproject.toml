@@ -1,14 +1,17 @@
 [project]
 name = "thai-dialogue-mcp"
-version = "0.1.0"
-description = "Local Thai dialogue audio for ChatGPT/dots, without a paid speech API"
-requires-python = ">=3.11"
+version = "0.2.0"
+description = "Thai dialogue audio for dots with Wayu, Vachana and Gemini TTS"
+requires-python = ">=3.11,<3.12"
 dependencies = [
   "mcp>=1.20,<2",
-  "numpy>=1.26,<3",
-  "torch>=2.6,<3",
-  "transformers>=4.45,<5",
+  "numpy>=1.26,<2",
 ]
+
+[project.optional-dependencies]
+wayu = ["wayu-tts", "torch>=2.6,<3", "transformers>=4.45,<5", "huggingface-hub>=0.34,<1", "pandas>=2.2,<3"]
+vachana = ["vachanatts==0.0.7", "huggingface-hub>=0.34,<1"]
+gemini = ["google-genai>=2.33,<4"]
 
 [project.scripts]
 thai-dialogue-mcp = "thai_dialogue_mcp.server:main"
@@ -27,6 +30,7 @@ explicit = true
 
 [tool.uv.sources]
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+wayu-tts = { git = "https://github.com/wayu-research/wayu-tts-inference.git", rev = "07ab898d516649313926f0b843b809a962f993ad" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
