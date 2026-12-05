@@ -1,5 +1,6 @@
-"""Exercise a real stdio MCP client/server, including local MMS inference."""
+"""Exercise a real stdio MCP client/server with the requested provider."""
 
+import argparse
 import asyncio
 import json
 import os
@@ -12,6 +13,9 @@ from mcp.client.stdio import stdio_client
 
 
 async def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--provider", choices=["wayu", "vachana", "gemini"], default="wayu")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     parameters = StdioServerParameters(
         command=sys.executable,
@@ -19,6 +23,7 @@ async def main():
         env={**os.environ, "THAI_MCP_OUTPUT_DIR": str(root / "output")},
     )
     request = json.loads((root / "examples/cafe.json").read_text(encoding="utf-8"))
+    request["provider"] = args.provider
     async with (
         stdio_client(parameters) as (read, write),
         ClientSession(read, write, read_timeout_seconds=timedelta(minutes=5)) as client,
@@ -26,8 +31,9 @@ async def main():
         await client.initialize()
         response = await client.call_tool("synthesize_thai_dialogue", request)
         print(response.content[0].text)
-        if response.isError:
-            raise SystemExit(1)
+        failed = response.isError
+    if failed:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
