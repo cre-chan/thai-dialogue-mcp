@@ -26,7 +26,15 @@ from .catalog import (
 
 
 class ProviderError(RuntimeError):
+    """合成方式ごとの失敗を、MCPクライアントへ安全に返すための例外。"""
+
     def __init__(self, code: str, message: str):
+        """codeは機械判定用のエラー識別子、messageは利用者向けの説明。
+
+        例: code="quota_exceeded"はGeminiの利用上限を表します。
+        HTTPステータスコード（429など）とは別の文字列で、MCP応答の
+        `error`フィールドへ渡し、dotsが失敗理由を判別できるようにします。
+        """
         super().__init__(message)
         self.code = code
 

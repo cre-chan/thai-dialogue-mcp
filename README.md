@@ -35,12 +35,37 @@ uv run --all-extras thai-dialogue-mcp
 uv run --all-extras thai-dialogue-mcp --provider vachana
 ```
 
+`--provider`は、このプロジェクトのプログラムへ渡す引数です。
+`uv run --provider wayu`ではなく、間に実行するプログラム名を入れてください。
+
+```sh
+# Wayuのサンプル音声を生成して試す
+uv run --all-extras python examples/generate_sample.py --provider wayu
+
+# Wayuを既定にしてMCPサーバーを起動する
+uv run --all-extras thai-dialogue-mcp --provider wayu
+```
+
+MCPサーバーはクライアントからの呼び出しを待つため、起動だけでは音声を生成しません。
+単体で音声を試す場合はサンプル生成コマンドを使ってください。
+
 必要な方式だけ入れることもできます。例: `uv sync --locked --extra vachana`。
 その場合、起動時にも`uv run --extra vachana thai-dialogue-mcp`のように同じextraを指定します。
 複数方式を使うときは必要なextraをまとめて指定するか、`--all-extras`を使ってください。
 uv sync/runは指定しなかった方式の依存を削除することがあります。
 
 LinuxのWayuにはCPU版PyTorchを使用します。VachanaとGeminiだけならPyTorchは不要です。
+**Intel Mac（x86_64）ではPyTorch 2.2.2を自動選択**します。新しいPyTorchにはIntel Mac用の
+wheelがないため、Apple Silicon・Linux等とは依存を分けています。
+lockfile生成時にもIntel Mac向けのwheelがあることを確認する設定を入れています。
+Intel Macで古いlockfileのPyTorchインストールに失敗した場合は、このPRのブランチで更新してください。
+
+```sh
+git pull --ff-only
+uv sync --locked --all-extras
+uv run --all-extras python examples/generate_sample.py --provider wayu
+```
+
 依存関係・Wayu推論コード・ローカルモデルはlockfileとコミットで固定しています。
 モデル等は`.cache/`、生成結果は`output/`に保存します。
 
@@ -198,6 +223,10 @@ PCM/WAV判別、日次上限の永続化、429で再試行しない動作を検�
 この作業環境では28件のテストとruff、HTTP MCPでの3方式の検出・既定方式・入力検証が通っています。
 実際のstdio MCP経由で、Wayuは13.80秒、Vachanaは15.17秒の男女2声の会話を生成しました。
 どちらもモデル取得後にオフラインモードで確認しています。
+Intel Mac向けは`uv sync --locked --all-extras --python-platform x86_64-apple-darwin --dry-run`で
+PyTorch 2.2.2 / ONNX Runtime 1.23.2のインストール計画を確認しました。
+macOS 15のApple Silicon向けもdry-runで確認済みです。Linux上ではPyTorch 2.2.2でも
+Wayuの13.80秒の音声生成を確認しています。Mac実機での実行は未検証です。
 Googleの実音声と無料枠の検証には利用者のプロジェクトのAPIキーが必要です。
 ChatGPT / dotsへの登録とそこでの音声表示は別途確認してください。
 

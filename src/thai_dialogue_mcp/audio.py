@@ -13,10 +13,24 @@ from .catalog import Provider, resolve_voices
 
 
 class Turn(BaseModel):
+    """1発話分の台本。日本語訳は表示用で、音声合成には渡しません。"""
+
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    speaker: Literal["A", "B"]
-    text: Annotated[str, Field(min_length=1, max_length=300)]
-    translation_ja: Annotated[str, Field(max_length=600)] = ""
+    speaker: Annotated[
+        Literal["A", "B"], Field(description="話者の識別子。A/Bを交互に指定します。")
+    ]
+    text: Annotated[
+        str,
+        Field(
+            min_length=1,
+            max_length=300,
+            description="読み上げるタイ文字の本文（1〜300文字）。数字はタイ語の読み方で指定します。",
+        ),
+    ]
+    translation_ja: Annotated[
+        str,
+        Field(max_length=600, description="表示用の日本語訳（600文字まで）。省略時は空文字です。"),
+    ] = ""
 
     @field_validator("text")
     @classmethod
@@ -29,16 +43,56 @@ class Turn(BaseModel):
 
 
 class DialogueRequest(BaseModel):
+    """タイ語会話の音声生成に必要な台本・目標秒数・方式・声の設定。"""
+
     model_config = ConfigDict(extra="forbid")
-    turns: Annotated[list[Turn], Field(min_length=2, max_length=12)]
-    target_seconds: Annotated[float, Field(ge=10, le=30)] = 20
-    pause_ms: Annotated[int, Field(ge=100, le=600)] = 250
-    provider: Provider = "wayu"
+    turns: Annotated[
+        list[Turn],
+        Field(
+            min_length=2,
+            max_length=12,
+            description="読み上げ順のA/B交互の台本（2〜12発話、本文合計1200文字まで）。",
+        ),
+    ]
+    target_seconds: Annotated[
+        float,
+        Field(
+            ge=10,
+            le=30,
+            description="目標の音声長（秒）。既定20秒、10〜30秒。実測値が目標と一致する保証はありません。",
+        ),
+    ] = 20
+    pause_ms: Annotated[
+        int,
+        Field(
+            ge=100,
+            le=600,
+            description="発話と発話の間に挿入する無音（ミリ秒）。既定250、100〜600。先頭・末尾には追加しません。",
+        ),
+    ] = 250
+    provider: Annotated[
+        Provider,
+        Field(
+            description="音声合成方式。wayu/vachanaはローカル、geminiはGoogle API。リクエストモデルの既定はwayuで、MCP呼び出し時に省略するとサーバーの設定値を使います。"
+        ),
+    ] = "wayu"
     voice_a: Annotated[
-        str | None, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+        str | None,
+        Field(
+            min_length=1,
+            max_length=80,
+            pattern=r"^[A-Za-z0-9_-]+$",
+            description="話者Aのプリセット音声名。省略（None）時は選択した方式のA用既定音声を使います。",
+        ),
     ] = None
     voice_b: Annotated[
-        str | None, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
+        str | None,
+        Field(
+            min_length=1,
+            max_length=80,
+            pattern=r"^[A-Za-z0-9_-]+$",
+            description="話者Bのプリセット音声名。省略（None）時は選択した方式のB用既定音声を使います。",
+        ),
     ] = None
 
     @model_validator(mode="after")

@@ -9,7 +9,15 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-wayu = ["wayu-tts", "torch>=2.6,<3", "transformers>=4.45,<5", "huggingface-hub>=0.34,<1", "pandas>=2.2,<3"]
+wayu = [
+  "wayu-tts",
+  # PyTorch 2.2.2 is the final release with Intel macOS wheels.
+  "torch==2.2.2; sys_platform == 'darwin' and platform_machine == 'x86_64'",
+  "torch>=2.6,<3; sys_platform != 'darwin' or platform_machine != 'x86_64'",
+  "transformers>=4.45,<5",
+  "huggingface-hub>=0.34,<1",
+  "pandas>=2.2,<3",
+]
 vachana = ["vachanatts==0.0.7", "huggingface-hub>=0.34,<1"]
 gemini = ["google-genai>=2.33,<4"]
 
@@ -22,6 +30,10 @@ build-backend = "hatchling.build"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9"]
+
+[tool.uv]
+# Keep the universal lockfile installable on Intel Macs as dependencies evolve.
+required-environments = ["sys_platform == 'darwin' and platform_machine == 'x86_64'"]
 
 [[tool.uv.index]]
 name = "pytorch-cpu"
