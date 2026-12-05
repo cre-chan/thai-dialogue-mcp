@@ -23,6 +23,7 @@ gemini = ["google-genai>=2.33,<4"]
 
 [project.scripts]
 thai-dialogue-mcp = "thai_dialogue_mcp.server:main"
+thai-dialogue-mcp-setup = "thai_dialogue_mcp.desktop_setup:main"
 
 [build-system]
 requires = ["hatchling"]

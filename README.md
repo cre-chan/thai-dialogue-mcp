@@ -98,6 +98,45 @@ uv run --extra gemini thai-dialogue-mcp --provider gemini
 
 ## dots / ChatGPTとの接続
 
+### MacのChatGPTデスクトップアプリに自動設定する
+
+このリポジトリ内で次のコマンドを実行してください。
+
+```sh
+uv run --all-extras thai-dialogue-mcp-setup
+```
+
+このコマンドは、現在のリポジトリとuvの絶対パスを使って
+`~/.codex/config.toml`へ`thai-dialogue`というローカルSTDIO MCPを追加します。
+`CODEX_HOME`が設定されている場合はそのディレクトリの設定ファイルを使います。
+既存設定は残し、元ファイルのバックアップを同じディレクトリへ作ります。
+同じ設定での再実行は変更せず、別内容の`thai-dialogue`が登録済みなら上書きせず停止します。
+保存前にMCPを一時起動し、2つのツールを取得できるか検証します。音声生成やGoogle API呼び出しはしません。
+
+追加内容を保存前に確認したい場合:
+
+```sh
+uv run --all-extras thai-dialogue-mcp-setup --dry-run
+```
+
+保存後は[デスクトップアプリの公式MCP手順](https://learn.chatgpt.com/docs/extend/mcp)に従い、
+**設定 → MCP servers → thai-dialogue → Restart**を選び、`/mcp`で接続を確認してください。
+stdio方式ではアプリがMCPプロセスを起動するため、ターミナルでのサーバーの手動起動は不要です。
+音声生成用のツールタイムアウトは300秒に設定します。
+
+dotsでこのMacを使うには、[dotsのプロフィール → Computers](https://learn.chatgpt.com/docs/dots/computers-and-apps)で
+Macが接続されていることも確認してください。ローカルMCPはMac側のタスクで使います。
+クラウドで動くタスクへローカルの設定が自動適用されるわけではありません。
+クラウドから直接呼び出したい場合は、後述のTunnel/リモート接続が別途必要です。
+
+まずdotsに「このMacでthai-dialogueのlist_tts_providersを呼んで」と頼み、
+3方式が表示されたら「Wayuで20秒くらいのタイ語会話を音声にして」と依頼してください。
+モデル準備はインストールと起動の節、Geminiのキー設定は無料枠の節を参照してください。
+セットアップはキーの値を設定ファイルに保存せず、起動環境の`GEMINI_API_KEY`を転送する設定のみ追加します。
+MacのGUI起動環境にキーがない場合は、ChatGPTのMCP設定で環境変数を設定してください。
+
+### 手動設定・その他のクライアント
+
 以下はローカルstdioクライアント向けの汎用MCP設定例です。パスを置き換えてください。
 ChatGPTの画面にこのJSONを貼る設定手順ではありません。
 
@@ -220,7 +259,9 @@ uv run --all-extras python examples/generate_sample.py --provider gemini
 
 テストは方式選択・話者の声・実測秒数・MCP応答に加え、Geminiの複数チャンク/パート結合、
 PCM/WAV判別、日次上限の永続化、429で再試行しない動作を検証します。
-この作業環境では28件のテストとruff、HTTP MCPでの3方式の検出・既定方式・入力検証が通っています。
+この作業環境では32件のテストとruff、HTTP MCPでの3方式の検出・既定方式・入力検証が通っています。
+デスクトップ用セットアップは、一時設定先でのMCP接続・再実行・dry-runと、
+Codexによる設定の読み取りを確認済みです。利用者のMacへの保存・アプリでの接続は別途必要です。
 実際のstdio MCP経由で、Wayuは13.80秒、Vachanaは15.17秒の男女2声の会話を生成しました。
 どちらもモデル取得後にオフラインモードで確認しています。
 Intel Mac向けは`uv sync --locked --all-extras --python-platform x86_64-apple-darwin --dry-run`で
