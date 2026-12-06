@@ -4,9 +4,9 @@
 
 | 資源 | 既定の場所/管理者 |
 |---|---|
-| SKILL原本 | GitHub checkoutの `plugins/language-drill/` |
-| 個人用コピー | `~/.codex/plugins/language-drill/`（installerのuser-dirから相対） |
-| 個人marketplace | `~/.agents/plugins/marketplace.json` |
+| SKILL原本 | GitHub checkoutの `skills/language-drill/` |
+| 個人用コピー | `~/.agents/skills/language-drill-*`（installerのskills-dirで変更可能） |
+| SKILLの更新バックアップ | 既定は `~/.agents/skill-backups/`。検出先の外へ保存 |
 | ローカルstdio登録 | `CODEX_HOME/config.toml`、未設定なら `~/.codex/config.toml` |
 | Tunnelプロファイル | 例 `~/.config/thai-dialogue/profiles/`。既存CLIの実際のprofile_pathを優先 |
 | runtimeキー参照 | 例 `file:~/.config/thai-dialogue/secrets/runtime.key`。実設定では絶対パスを使う |
@@ -54,14 +54,13 @@ HTTPの既定providerを変えるときはMCP側の起動引数を変更して�
 Homebrew管理なら該当サービスのstopを使う。広いプロセス名で一括killしない。
 stdioは親クライアント停止で子プロセスも終了する。HTTPのMCPはTunnelと別に停止する。
 
-個人用プラグインをアンインストールする場合:
+個人用SKILLをアンインストールする場合:
 
-1. ChatGPTのプラグイン画面で言語ドリルだけをアンインストールする。
-2. 必要なら `~/.agents/plugins/marketplace.json` をバックアップし、`plugins[]` 内の
-   名前 `language-drill` かつsourceが該当個人コピーを指すエントリだけを削除する。
-   他のエントリとmarketplaceそのものは残し、JSONを検証して保存する。
-3. 個人コピーのフォルダだけを削除する。アプリ関連付けが必要なら復元できるバックアップを残す。
-4. これはMCPサーバー・トンネル・キー・モデル・生成WAVを削除しない。それらは別操作として対象を指定する。
+1. 対象の `~/.agents/skills/language-drill-practice`、`language-drill-setup`、
+   `language-drill-manage-connection` のどれを削除するか確認する。
+2. 必要なバックアップをSKILLの検出先の外へ保存し、対象のディレクトリだけを削除する。
+3. SKILLを再読み込みして一覧を確認する。他のSKILLのディレクトリは残す。
+4. MCPサーバー・トンネル・キー・モデル・生成WAVの削除は、それぞれ別操作として対象を指定する。
 
 OpenAI側トンネルを削除する場合は、Platformの該当組織・ID・共有への影響を照合する。
 Read/Manage権限を使って該当トンネルだけを削除する。維持用のキーを管理者キーへ置き換えない。

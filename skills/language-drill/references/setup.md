@@ -9,10 +9,10 @@ export THAI_MCP_REPO="/absolute/path/to/thai-dialogue-mcp"
 export THAI_SETUP_DIR="$HOME/.config/thai-dialogue"
 ```
 
-プラグイン内のスクリプトは、そのプラグインを読み込んだ実際のルートを使う。
-checkoutにある場合は `$THAI_MCP_REPO/plugins/language-drill`、個人コピーは
-`$HOME/.codex/plugins/language-drill`。一方の存在を確かめ `THAI_DRILL_PLUGIN` に指定する。
-インストール後はプラグインのキャッシュ内にコピーされる場合もある。親を辿ってMCP本体があると推測しない。
+補助スクリプトは、そのSKILLを読み込んだ実際のルートを使う。
+checkoutにある場合は `$THAI_MCP_REPO/skills/language-drill`、個人コピーは
+`$HOME/.agents/skills/language-drill-setup` または `language-drill-manage-connection`。
+存在を確かめて `THAI_DRILL_SKILL` に指定する。親を辿ってMCP本体があると推測しない。
 
 ## 1. 既存資源を調べる
 
@@ -89,7 +89,7 @@ Codexホストの設定であり、クラウドのdotsには自動適用され�
 
 ```sh
 # THAI_TUNNEL_IDは実際のID、runtime.keyはローカルに保存済みの非公開キー
-"$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_PLUGIN/scripts/configure_tunnel.py" \
+"$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/configure_tunnel.py" \
   --transport http --url http://127.0.0.1:3000/mcp \
   --tunnel-id "$THAI_TUNNEL_ID" --key-file "$THAI_SETUP_DIR/secrets/runtime.key" \
   --profile-dir "$THAI_SETUP_DIR/profiles" --name thai-dialogue
@@ -117,7 +117,7 @@ CLIの引数は利用バージョンの `help quickstart` / 各コマンドの `
 ローカルの安全なプローブ:
 
 ```sh
-"$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_PLUGIN/scripts/check_mcp.py" \
+"$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/check_mcp.py" \
   --url http://127.0.0.1:3000/mcp
 # stdioのテストは --url ... の代わりに --project-dir "$THAI_MCP_REPO"
 ```
@@ -135,8 +135,7 @@ ChatGPTのPlugins → ＋ → カスタムMCPサーバー追加 → 接続Tunnel
 
 ## 6. 個人用SKILLを読み込む
 
-プラグインのREADMEに従って個人コピーとmarketplaceを登録する。
-登録済みMCPのアプリIDは個人コピーにだけ関連付けられる。
-Macのローカルmarketplaceはそのホスト用。クラウドのdotsへは、対応する非公開共有等を別途行い、
-SKILLが見えるか確かめる。アプリIDの指定はMCPへの認証・接続許可の付与ではない。
-公開マーケットプレイスには提出しない。
+SKILLのREADMEに従って3つの個人用SKILLを `~/.agents/skills/` にコピーする。
+そのホストのSKILL一覧を確認し、必要ならChatGPT/Codexを再起動する。
+Macへの導入だけではクラウドのdotsには反映されない。
+SKILLの読み込みと、MCPへの認証・接続許可は別に確認する。

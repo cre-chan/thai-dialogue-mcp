@@ -1,13 +1,13 @@
 ---
-name: setup
+name: language-drill-setup
 description: 個人用Thai Dialogue MCPと言語ドリルを初めて導入し、依存・モデル・stdio/HTTP・Secure MCP Tunnel・ChatGPT登録を準備するときに使う。既存接続の診断・変更・停止はmanage-connectionを使う。
 ---
 
 # 初期セットアップ
 
 ユーザーの依頼と既に与えられた許可を優先し、許可済みの作業を繰り返し確認しない。
-まず [references/setup.md](../../references/setup.md) と
-[references/operations.md](../../references/operations.md) を読む。
+まず [references/setup.md](../references/setup.md) と
+[references/operations.md](../references/operations.md) を読む。
 
 ## 対象と既存資源の確認
 
@@ -38,7 +38,7 @@ description: 個人用Thai Dialogue MCPと言語ドリルを初めて導入し�
    `runtimes status` の順で検証する。CLIのバージョンと `--help` を確認し、未対応の引数を推測しない。
    APIキーはユーザーがローカルの非公開ファイル等に入力し、値をチャットや引数へ載せない。
 7. ChatGPTのカスタムMCP登録後、同じ接続先の実ツールを呼ぶ。既存のMCP登録を活用し、
-   必要なら言語ドリルの個人コピーに登録済みアプリIDを関連付ける。Git内の原本へ個人IDを書かない。
+   必要ならそのチャットで対象MCPを選ぶ。Git内の原本へ個人IDを書かない。
 
 ## 完了の判定
 
@@ -51,4 +51,3 @@ description: 個人用Thai Dialogue MCPと言語ドリルを初めて導入し�
 
 実行した操作、変更理由、保存先、利用コミット、未解決点と再開方法を示す。
 プローブ成功をクライアントでの再生成功と扱わない。GUIの登録・クリック手順を説明しただけなら未実施と書く。
-公開マーケットプレイスへの申請やワークスペースへの公開は、個人セットアップに含めない。

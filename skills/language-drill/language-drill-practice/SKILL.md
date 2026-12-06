@@ -1,5 +1,5 @@
 ---
-name: practice
+name: language-drill-practice
 description: タイ語の会話・聞き取り・穴埋めドリル、10〜30秒の会話音声、日本語での解答フィードバックを作るときに使う。MCPの導入・接続変更はsetupまたはmanage-connectionを使う。
 ---
 
@@ -48,4 +48,4 @@ description: タイ語の会話・聞き取り・穴埋めドリル、10〜30秒
    誤りは具体的な語句に絞り、必要ならもう1問提案する。学習履歴はこの会話内に留め、
    明示的な依頼なしにファイルや外部サービスへ記録しない。
 
-呼び出し例と表示形式は [references/drill.md](../../references/drill.md) を参照する。
+呼び出し例と表示形式は [references/drill.md](../references/drill.md) を参照する。
