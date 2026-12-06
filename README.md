@@ -9,32 +9,38 @@ dots / ChatGPTが作ったタイ語のA/B台本を、**参照音声なし**で�
 | `vachana` | ローカルCPU / ONNX | 女性2種類・男性2種類 | モデルカードはMIT表記 |
 | `gemini` | Gemini Developer API | Fola / Charonなどのプリセット | Free-tierプロジェクトのAPIキーが必要 |
 
-**Geminiのモデル名:** `gemini-3.8-flash-tts` を使います。
-[Googleの言語対応表](https://aistudio.google.com/docs/speech-generation#languages)では
-タイ語はFlash TTSに対応し、`gemini-3.8-flash-lite-tts`は対象外です。
-Flash-Liteを設定した場合は、黙って切り替えずエラーを返します。
+> 現在、接続確認済みのクライアントはChatGPTのみです。dotsやその他のクライアントでの動作は未確認です。
 
 ## Quick Start
 
 専用SKILLをインストールし、AIの案内に従って、MCPサーバー・Tunnel Client・APIキーの設定から
 接続確認まで進める方法を予定しています。**この一括セットアップ用SKILLは未実装です。**
-現在は以下の手動設定を利用してください。既存の`thai-dialogue-mcp-setup`コマンドは
-ローカルSTDIO登録用であり、TunnelやAPIキーの設定は行いません。
+現在は以下の手動設定を利用してください。
+
+## 事前準備
+
+この手順はmacOSのターミナルで行います。HomebrewとGitを準備してください。
+
+| ソフトウェア | 確認コマンド | 導入方法 |
+|---|---|---|
+| Homebrew | `brew --version` | [Homebrew公式のインストール手順](https://brew.sh/) |
+| Git | `git --version` | [Apple Command Line Toolsのインストール手順](https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/) |
+
+確認コマンドでバージョンが表示されれば準備完了です。uvとTunnel Clientは、手動設定の中でインストールします。
 
 ## 手動設定
 
-ここでは、Mac上のMCPを**Secure MCP Tunnel経由でChatGPT / dotsから使う構成**を説明します。
-macOS、[Homebrew](https://brew.sh/)、Gitが必要です。`brew --version`と`git --version`で確認してください。
-未導入の場合はHomebrewの公式手順と、macOSのCommand Line Toolsの案内に従って準備します。
-ChatGPT側では、カスタムMCPを追加できるアカウント・ワークスペース権限が必要です。
+事前準備は[事前準備](#事前準備)を参照してください。
+
+クラウドで動くChatGPT / dotsからローカルのMac上にあるMCPサーバーを呼び出すため、
+この手順ではSecure MCP Tunnelで接続します。Secure MCP TunnelはOpenAI側の接続サービス、
+Tunnel Client（`tunnel-client`）はMacで動かす接続用プログラムです。
 
 ```text
-ChatGPT / dots → OpenAIのトンネル → MacのTunnel Client → stdio MCP → 音声生成
+ChatGPT / dots → Secure MCP Tunnel（OpenAI側）→ Tunnel Client（Mac側）→ MCPサーバー
 ```
 
-手順は設定対象別に分かれています。**実行順は、MCPサーバー → Client Tunnelの手順1〜2 →
-APIキー → Client Tunnelの手順3〜5 → 接続確認**です。設定中は同じターミナルを使用します。
-以下は標準の保存先です。キーとTunnel設定はGitリポジトリの外に置きます。
+以下は同じターミナルで実行してください。コードと設定の保存先を指定します。
 
 ```sh
 export THAI_MCP_REPO="$HOME/mcp/thai-dialogue-mcp"
@@ -60,167 +66,41 @@ git clone https://github.com/cre-chan/thai-dialogue-mcp.git "$THAI_MCP_REPO"
 cd "$THAI_MCP_REPO"
 ```
 
-既に取得済みの場合は再度cloneせず、そのディレクトリを使います。
-最新版へ更新する場合は、自分の変更を確認したうえで`git pull --ff-only`を実行してください。
-
 #### 3. Pythonと依存ライブラリを準備する
 
 ```sh
-cd "$THAI_MCP_REPO"
 uv sync --locked --all-extras
 ```
 
-Python 3.11 / NumPy 1.xを使用し、uvが必要なPythonと`.venv`を準備します。
-`--all-extras`で3方式の依存をまとめてインストールします。Geminiの依存を入れるだけではAPIを呼びません。
+uvがPython 3.11と仮想環境`.venv`を準備し、3方式の依存ライブラリをインストールします。
+MCPの起動には、リポジトリに同梱された[scripts/start-mcp.sh](scripts/start-mcp.sh)を使用します。
+このスクリプトは自分の置かれた場所からリポジトリの保存先を求めるため、パスの再設定は不要です。
 
 #### 4. 単体で音声生成を確認する（任意）
 
 ```sh
-cd "$THAI_MCP_REPO"
 uv run --all-extras python examples/generate_sample.py --provider wayu
 ```
 
 Vachanaを試す場合は`--provider vachana`に変更します。結果はリポジトリ内の`output/`に保存されます。
-初回はモデル取得に時間がかかります。[miscのモデル事前取得](#モデルの事前取得任意)も利用できます。
-モデルのダウンロードにはネットワーク接続が必要です。
-
-#### 5. MCP起動用スクリプトを作成する
-
-```sh
-mkdir -p "$THAI_SETUP_DIR"
-cat > "$THAI_SETUP_DIR/start-mcp.sh" <<'SH'
-#!/bin/sh
-set -eu
-THAI_MCP_REPO="$HOME/mcp/thai-dialogue-mcp"
-export THAI_MCP_OUTPUT_DIR="$THAI_MCP_REPO/output"
-export THAI_MCP_CACHE_DIR="$THAI_MCP_REPO/.cache"
-cd "$THAI_MCP_REPO"
-exec "$THAI_MCP_REPO/.venv/bin/thai-dialogue-mcp" --provider wayu
-SH
-```
-
-コードの保存先を変更した場合は、スクリプト内の`THAI_MCP_REPO`も同じ場所に変更してください。
-Tunnel Clientがこのスクリプトを`/bin/sh`で実行し、stdio MCPを起動します。
-サーバーの手動起動やHTTPポートの公開は不要です。既定方式を変える場合は末尾の`--provider`を変更します。
-MCP起動だけでは音声は生成されず、クライアントからの呼び出しを待ちます。
-
-### Client Tunnelの設定
-
-#### 1. Tunnel Clientをインストールする
-
-[OpenAI公式のHomebrew tap](https://github.com/openai/tunnel-client#install-with-homebrew)を使います。
-以下のCLIオプションはTunnel Client 0.0.22で確認しています。
-
-```sh
-brew install openai/tools/tunnel-client
-tunnel-client --version
-tunnel-client help quickstart
-```
-
-#### 2. OpenAI Platformでトンネルを用意する
-
-[トンネル管理画面](https://platform.openai.com/settings/organization/tunnels)にログインし、
-トンネルを作成するか、用途の合う既存トンネルを選びます。作成者にはTunnelsのRead + Manage権限が必要です。
-対象のPlatform組織を選び、組織のChatGPTで使う場合は対象ワークスペースへの関連付けも確認します。
-
-表示されたIDをコピーし、次のプレースホルダーを自分のトンネルIDへ置き換えます。
-
-```sh
-export THAI_TUNNEL_ID='tunnel_REPLACE_ME'
-```
-
-組織・ワークスペースの関連付けと利用権限の詳細は
-[Secure MCP Tunnel公式手順](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)を参照してください。
-
-**ここで[APIキーの設定](#apiキーの設定)を完了してから、手順3へ進んでください。**
-
-#### 3. 接続プロファイルを作成し、診断する
-
-保存したキーファイルを参照するプロファイルを作成します。キーの値はコマンドに書き込みません。
-
-```sh
-tunnel-client init \
-  --sample sample_mcp_stdio_local \
-  --profile thai-dialogue \
-  --profile-dir "$THAI_SETUP_DIR/profiles" \
-  --tunnel-id "$THAI_TUNNEL_ID" \
-  --control-plane-api-key-ref "file:$THAI_SETUP_DIR/secrets/runtime.key" \
-  --mcp-command "/bin/sh '$THAI_SETUP_DIR/start-mcp.sh'" \
-  --health-listen-addr 127.0.0.1:0
-
-tunnel-client doctor \
-  --profile thai-dialogue \
-  --profile-dir "$THAI_SETUP_DIR/profiles" \
-  --explain --json
-```
-
-プロファイルは`$THAI_SETUP_DIR/profiles/thai-dialogue.yaml`に保存されます。
-`doctor`の結果が`ok`になったら次へ進みます。同名プロファイルが既にある場合は上書きせず内容を確認し、
-既存のものを診断してください。`doctor`の成功後も、次の起動・状態確認が必要です。
-
-#### 4. トンネルを起動する
-
-```sh
-tunnel-client runtimes connect \
-  --alias thai-dialogue \
-  --profile thai-dialogue \
-  --profile-dir "$THAI_SETUP_DIR/profiles" \
-  --tunnel-id "$THAI_TUNNEL_ID" \
-  --runtime-api-key "file:$THAI_SETUP_DIR/secrets/runtime.key" \
-  --mcp-command "/bin/sh '$THAI_SETUP_DIR/start-mcp.sh'" \
-  --json
-
-tunnel-client runtimes status thai-dialogue --json
-```
-
-`process_running`、`healthy`、`ready`がすべて`true`であることを確認します。
-`ui_url`には、このMac内で状態を確認する管理画面のURLが表示されます。
-
-#### 5. ChatGPTにカスタムMCPを登録する
-
-トンネルを起動したまま、[ChatGPTのプラグイン画面](https://chatgpt.com/plugins)で
-「追加」→「カスタム MCP サーバーを追加」を選びます。
-
-| 項目 | 設定値 |
-|---|---|
-| 名前 | `Thai Dialogue MCP` |
-| 説明 | タイ語の会話台本を音声にします |
-| 接続タイプ | トンネル |
-| トンネルID | 手順2で取得した自分のトンネルID |
-| 認証 | 認証なし |
-
-注意事項を確認して「プラグインとして作成」を選び、作成後に「Thai Dialogue MCPに接続」を実行します。
-「認証なし」はMCPサーバー側の設定です。Tunnel ClientからOpenAIへの認証にはAPIキーを使用します。
-画面名や利用可否はアカウント・ワークスペースによって異なります。
+そのMacで対象モデルを使って初めて音声生成するときは、モデルのダウンロードに時間がかかります。
+音声生成前にモデルを取得しておきたい場合は、[音声モデルの事前取得](#音声モデルの事前取得任意)を実行してください。
 
 ### APIキーの設定
 
-#### 1. 接続専用キーを作成する
-
 [OpenAI PlatformのAPIキー管理画面](https://platform.openai.com/settings/organization/api-keys)で、
-トンネルと同じPlatform組織の接続用キーを作成します。管理用のAdmin APIキーは不要です。
+トンネルに使用するPlatform組織を選び、接続用キーを作成します。
 
 | 項目 | 設定値 |
 |---|---|
-| 名前 | 用途が分かる名前（例：`thai-dialogue-tunnel`） |
+| 名前 | `thai-dialogue-tunnel`など用途が分かる名前 |
 | Permissions | `Restricted` |
 | Tunnels | `Read`と`Use` |
 | その他の権限 | すべて`None` |
-| 有効期限 | 必要な利用期間に合わせて設定 |
+| 月間ハードリミット | `1 USD`（月間利用上限額の設定が表示される場合） |
+| 有効期限 | 利用予定の最終日 |
 
-キーを発行する利用者にも、対象組織でTunnelsのRead + Use権限が必要です。
-このキーはトンネル接続用です。Wayu・Vachanaの音声生成にOpenAIのモデルAPI権限は必要ありません。
-Geminiを使う場合の`GEMINI_API_KEY`は別のキーです。[Geminiの無料枠](#geminiの無料枠)を参照してください。
-
-月間ハードリミットが利用できる場合は、必要に応じて設定します。画面が0ドルを受け付けない場合は、
-受け付ける正の金額を指定してください。金額上限とAPI権限は別の設定であり、
-権限制限を「請求額が必ず0になる保証」として扱わないでください。反映には時間がかかる場合があります。
-[キー権限・利用上限の公式説明](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
-
-#### 2. キーをMac内に保存する
-
-キーは作成時に一度だけ表示されます。共有せず、ローカルのファイルへ保存します。
-まず、空の保存ファイルを用意します。既存ファイルの内容は消しません。
+作成直後に表示されるAPIキーを、次の手順で保存します。
 
 ```sh
 (
@@ -233,67 +113,129 @@ chmod 600 "$THAI_SETUP_DIR/secrets/runtime.key"
 ```
 
 ローカルのテキストエディターで`$HOME/.config/thai-dialogue/secrets/runtime.key`を開き、
-**APIキーの値だけ**を標準テキスト形式で保存します。引用符や`API_KEY=`などは付けません。
-保存済みの有効なキーがある場合はそのファイルを再利用できます。
-キーをチャット、コマンド本文、スクリーンショット、共有文書、Gitリポジトリへ貼り付けないでください。
+**APIキーの値だけ**を標準テキスト形式で保存します。引用符や`API_KEY=`は付けません。
 
-保存できたら[接続プロファイルの作成と診断](#3-接続プロファイルを作成し診断する)へ戻ります。
+### Client Tunnelの設定
+
+#### 1. Tunnel Clientをインストールする
+
+[OpenAI公式のHomebrew tap](https://github.com/openai/tunnel-client#install-with-homebrew)を使います。
+以下のCLIオプションはTunnel Client 0.0.22で確認しています。
+
+```sh
+brew install openai/tools/tunnel-client
+tunnel-client --version
+```
+
+#### 2. OpenAI Platformでトンネルを用意する
+
+[トンネル管理画面](https://platform.openai.com/settings/organization/tunnels)で、APIキーと同じPlatform組織を選びます。
+「Create tunnel」からトンネルを作成するか、接続に使う既存トンネルを選んでください。
+
+一覧のID欄にある「Copy tunnel ID」で自分のトンネルIDをコピーします。
+以下のコマンドを実行し、入力待ちになったらコピーしたIDを貼り付けてReturnを押してください。
+
+```sh
+printf 'コピーしたトンネルIDを貼り付けてReturn: '
+IFS= read -r THAI_TUNNEL_ID
+export THAI_TUNNEL_ID
+```
+
+#### 3. 接続プロファイルを作成し、診断する
+
+```sh
+tunnel-client init \
+  --profile thai-dialogue \
+  --profile-dir "$THAI_SETUP_DIR/profiles" \
+  --tunnel-id "$THAI_TUNNEL_ID" \
+  --control-plane-api-key-ref "file:$THAI_SETUP_DIR/secrets/runtime.key" \
+  --mcp-command "/bin/sh '$THAI_MCP_REPO/scripts/start-mcp.sh'" \
+  --health-listen-addr 127.0.0.1:0
+
+tunnel-client doctor \
+  --profile thai-dialogue \
+  --profile-dir "$THAI_SETUP_DIR/profiles" \
+  --explain --json
+```
+
+設定ファイルは`$THAI_SETUP_DIR/profiles/thai-dialogue.yaml`に保存されます。
+`doctor`の結果が`ok`になったら次へ進みます。人が診断結果を読む場合は、`--json`を省略できます。
+
+#### 4. トンネルを起動する
+
+```sh
+tunnel-client runtimes connect \
+  --alias thai-dialogue \
+  --profile thai-dialogue \
+  --profile-dir "$THAI_SETUP_DIR/profiles" \
+  --tunnel-id "$THAI_TUNNEL_ID" \
+  --runtime-api-key "file:$THAI_SETUP_DIR/secrets/runtime.key" \
+  --mcp-command "/bin/sh '$THAI_MCP_REPO/scripts/start-mcp.sh'" \
+  --json
+
+tunnel-client runtimes status thai-dialogue --json
+```
+
+`process_running`、`healthy`、`ready`がすべて`true`であることを確認します。
+人が結果を読む場合は、どちらのコマンドも`--json`を省略できます。
+`ui_url`には、このMac内でTunnel Clientの状態を確認する管理画面のURLが表示されます。
+
+#### 5. ChatGPTにカスタムMCPを登録する
+
+[ChatGPTのプラグイン画面](https://chatgpt.com/plugins)で「追加」→「カスタム MCP サーバーを追加」を選びます。
+
+| 項目 | 設定値 |
+|---|---|
+| 名前 | `Thai Dialogue MCP` |
+| 説明 | タイ語の会話台本を音声にします |
+| 接続タイプ | トンネル |
+| トンネルID | 手順2でコピーした自分のトンネルID |
+| 認証 | 認証なし |
+
+確認欄を選んで「プラグインとして作成」を押し、作成後に「Thai Dialogue MCPに接続」を実行します。
 
 ## 接続確認と利用
 
 ### 1. 読み取り専用ツールで接続を確認する
 
-登録したプラグインの「チャットで試す」から、次のように依頼します。
+ChatGPTの「プラグイン」で登録した「Thai Dialogue MCP」を開き、
+「チャットで試す」から次のように依頼します。カスタムMCPは、この画面ではプラグインとして登録されます。
 
 > Thai Dialogue MCPのlist_tts_providersを実際に1回実行し、既定方式と利用可能な方式を教えてください。
 > 音声生成や外部API呼び出しはしないでください。
 
-実際のツール実行と、既定方式`wayu`、方式一覧`wayu` / `vachana` / `gemini`を確認します。
-一覧に表示されても、依存が未導入の方式や、APIキー未設定のGeminiは音声生成に使えません。
-この読み取り確認ではモデルをロードせず、Google APIも呼びません。
+実際にツールが実行され、既定方式`wayu`、方式一覧`wayu` / `vachana` / `gemini`が返ることを確認します。
 
-### 2. ChatGPT / dotsに音声生成を依頼する
+### 2. 音声生成を依頼する
 
 > Thai Dialogue MCPを使い、Wayuで20秒くらいのタイ語会話を音声にしてください。日本語訳も付けてください。
 
-初回のモデル取得は時間がかかるため、リモートからの音声生成前に[miscの事前取得](#モデルの事前取得任意)を
-行うとタイムアウトを避けやすくなります。音声生成が成功し、実測秒数・台本・訳が返ることを確認してください。
-応答は標準の`AudioContent`（base64 WAV）を含みますが、再生・添付表示はクライアントの対応に依存します。
-`audio_path`は**Mac側のファイルパス**であり、リモート利用者向けのダウンロードURLではありません。
-
-### 接続できない場合
-
-| 状態 | 確認する項目 |
-|---|---|
-| キーファイルを読めない | 保存先、空ファイルでないこと、所有者の読取権限 |
-| トンネルにアクセスできない / 403 | トンネルID、同じ組織のキー、Tunnels Read + Use、有効期限 |
-| ChatGPTにトンネルが表示されない | 対象ChatGPTワークスペースへの関連付け、カスタムMCPの利用権限 |
-| `healthy` / `ready`が`false` | `doctor --explain`、`runtimes status`、`ui_url`の状態とログ |
-| 初回生成がタイムアウトする | モデルの事前取得とローカルのサンプル生成 |
-
-問い合わせやログ共有の前には、APIキー、個人のトンネルID、組織ID、個人のファイルパスを除いてください。
+音声生成が成功し、実測秒数・台本・訳が返ることを確認してください。
 
 ## 起動・停止と日常の運用
 
-状態確認と停止は、新しいターミナルからも実行できます。
+Tunnel Clientのプロセスが稼働し、トンネル接続の準備ができているかを確認するコマンドです。
+新しいターミナルからも実行できます。
 
 ```sh
 tunnel-client runtimes status thai-dialogue --json
+```
+
+人が結果を読む場合は`--json`を省略できます。停止する場合は、次を実行します。
+
+```sh
 tunnel-client runtimes stop thai-dialogue
 ```
 
-再開する場合は、[手動設定](#手動設定)冒頭の`THAI_MCP_REPO` / `THAI_SETUP_DIR`と自分の
-`THAI_TUNNEL_ID`を設定し直し、[トンネル起動](#4-トンネルを起動する)の`runtimes connect`を実行します。
-プロファイル、キー、コードの再作成は不要です。この手順はMacログイン時の自動起動を設定しません。
-利用中はMacとTunnel Clientを稼働させ、キーの期限が切れる前に更新してください。
-キーファイルを差し替えた場合は、トンネルを停止・再開し、`ready`とChatGPTからの呼び出しを確認します。
+再開する場合は、[手動設定](#手動設定)冒頭の`THAI_MCP_REPO` / `THAI_SETUP_DIR`を設定し、
+[トンネルIDの入力](#2-openai-platformでトンネルを用意する)を行ってから、
+[トンネル起動](#4-トンネルを起動する)の`runtimes connect`を実行します。
 
 ## misc
 
-### モデルの事前取得（任意）
+### 音声モデルの事前取得（任意）
 
-必須の接続手順とは別に、初回生成を短くするためモデルを先に取得できます。
-接続設定だけを確認する場合、`list_tts_providers`の実行にモデル取得は不要です。
+そのMacで対象モデルを使って初めて音声生成する前に、モデルを取得しておきたい場合に実行します。
 
 ```sh
 cd "$THAI_MCP_REPO"
@@ -307,111 +249,122 @@ Vachanaは4音声を準備します。モデルは`.cache/`、生成結果は`ou
 
 必要な方式だけ入れる場合は`uv sync --locked --extra vachana`のように指定できます。
 起動時も`uv run --extra vachana thai-dialogue-mcp --provider vachana`のように同じextraを指定します。
-複数方式を使う場合は`--all-extras`を使ってください。uv sync/runは指定しなかった方式の依存を削除することがあります。
-`--provider`はプログラム側の引数です。`uv run --provider wayu`ではなく、
-`uv run --all-extras thai-dialogue-mcp --provider wayu`と指定します。
+複数方式を使う場合は`--all-extras`を使ってください。
 
 LinuxのWayuにはCPU版PyTorchを使用します。Intel Mac（x86_64）ではPyTorch 2.2.2、
-ほかの対応環境では新しいPyTorchを選択します。Wayuの推論コードと依存はコミット・lockfileで固定しています。
-Intel Macで古い依存設定によるインストールエラーが出た場合は、コードを更新して`uv sync --locked --all-extras`を実行してください。
+ほかの対応環境では新しいPyTorchを選択します。
 
-### ローカルSTDIOの登録（Tunnelを使わない場合）
+## Gemini APIキーの設定（Gemini利用時のみ）
 
-このリポジトリ内で次のコマンドを実行してください。
-
-```sh
-uv run --all-extras thai-dialogue-mcp-setup
-```
-
-このコマンドは、現在のリポジトリとuvの絶対パスを使って
-`~/.codex/config.toml`へ`thai-dialogue`というローカルSTDIO MCPを追加します。
-`CODEX_HOME`が設定されている場合はそのディレクトリの設定ファイルを使います。
-既存設定は残し、元ファイルのバックアップを同じディレクトリへ作ります。
-同じ設定での再実行は変更せず、別内容の`thai-dialogue`が登録済みなら上書きせず停止します。
-保存前にMCPを一時起動し、2つのツールを取得できるか検証します。音声生成やGoogle API呼び出しはしません。
-
-追加内容を保存前に確認したい場合:
+1. [Google AI StudioのAPIキー画面](https://aistudio.google.com/api-keys)を開きます。
+2. Free tierのプロジェクトを選び、Gemini APIキーを作成します。
+3. ローカルの保存ファイルを準備します。
 
 ```sh
-uv run --all-extras thai-dialogue-mcp-setup --dry-run
+(
+  umask 077
+  mkdir -p "$THAI_SETUP_DIR/secrets"
+  touch "$THAI_SETUP_DIR/secrets/gemini.key"
+)
+chmod 700 "$THAI_SETUP_DIR/secrets"
+chmod 600 "$THAI_SETUP_DIR/secrets/gemini.key"
 ```
 
-保存後は[デスクトップアプリの公式MCP手順](https://learn.chatgpt.com/docs/extend/mcp)に従い、
-**設定 → MCP servers → thai-dialogue → Restart**を選び、`/mcp`で接続を確認してください。
-stdio方式ではアプリがMCPプロセスを起動するため、ターミナルでのサーバーの手動起動は不要です。
-音声生成用のツールタイムアウトは300秒に設定します。
-
-dotsでこのMacを使うには、[dotsのプロフィール → Computers](https://learn.chatgpt.com/docs/dots/computers-and-apps)で
-Macが接続されていることも確認してください。ローカルMCPはMac側のタスクで使います。
-クラウドで動くタスクへローカルの設定が自動適用されるわけではありません。
-クラウドから直接呼び出したい場合は、[手動設定](#手動設定)のTunnel接続が別途必要です。
-
-まずdotsに「このMacでthai-dialogueのlist_tts_providersを呼んで」と頼み、
-3方式が表示されたら「Wayuで20秒くらいのタイ語会話を音声にして」と依頼してください。
-モデル準備は[miscのモデル事前取得](#モデルの事前取得任意)、Geminiのキー設定は[Geminiの無料枠](#geminiの無料枠)を参照してください。
-セットアップはキーの値を設定ファイルに保存せず、起動環境の`GEMINI_API_KEY`を転送する設定のみ追加します。
-MacのGUI起動環境にキーがない場合は、ChatGPTのMCP設定で環境変数を設定してください。
-
-### その他のstdioクライアント・HTTP接続
-
-以下はローカルstdioクライアント向けの汎用MCP設定例です。パスを置き換えてください。
-ChatGPTの画面にこのJSONを貼る設定手順ではありません。
-
-```json
-{
-  "mcpServers": {
-    "thai-dialogue": {
-      "command": "uv",
-      "args": ["--directory", "/absolute/path/thai-dialogue-mcp", "run", "--locked", "--all-extras", "thai-dialogue-mcp", "--provider", "wayu"],
-      "env": {
-        "THAI_MCP_OUTPUT_DIR": "/absolute/path/thai-dialogue-mcp/output"
-      }
-    }
-  }
-}
-```
-
-Geminiを使う場合はランチャーから`GEMINI_API_KEY`を環境変数で渡してください。
-APIキーをリポジトリにコミットしないでください。
-
-Streamable HTTPも起動できます:
+ローカルのテキストエディターで`$HOME/.config/thai-dialogue/secrets/gemini.key`を開き、
+キーの値だけを標準テキスト形式で保存します。ターミナルから使う場合は、次を実行します。
 
 ```sh
-uv run --all-extras thai-dialogue-mcp --transport streamable-http --host 127.0.0.1 --port 3000
+export GEMINI_API_KEY="$(cat "$THAI_SETUP_DIR/secrets/gemini.key")"
+cd "$THAI_MCP_REPO"
+uv run --all-extras python examples/generate_sample.py --provider gemini
 ```
 
-URLは `http://127.0.0.1:3000/mcp`。
-[公式手順](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)に従い、
-対応環境ではSecure MCP Tunnelから接続します。リモートChatGPTにlocalhostを登録するだけでは
-このPCに届きません。Tunnel非対応の場合は認証付きHTTPS接続が別途必要です。
-この実装にはOAuthサーバーは含みません。
-
-## Geminiの無料枠
-
-[Google AI Studio](https://aistudio.google.com/api-keys)で**Free tierのプロジェクト**からキーを用意し、
-起動環境の`GEMINI_API_KEY`へ設定してください。`.env.example`は設定例です。
-`.env`ファイルは自動では読み込みません。
+Tunnel Client経由で使う場合は、[scripts/start-mcp.sh](scripts/start-mcp.sh)の`exec`行より前に、次の1行を追加します。
 
 ```sh
-# GEMINI_API_KEYはシェルやMCPランチャーの環境変数に設定しておきます。
-uv run --extra gemini thai-dialogue-mcp --provider gemini
+export GEMINI_API_KEY="$(cat "$HOME/.config/thai-dialogue/secrets/gemini.key")"
 ```
 
-- [公式料金表](https://aistudio.google.com/docs/pricing#gemini-3.8-flash-tts)には
-  Flash TTSの入力・音声出力のFree tierが掲載されています。割当はプロジェクトごとに確認してください。
-- **無料・有料の区分はGoogleのプロジェクト側で決まり、MCPは課金状態を判定できません。**
-  有料プロジェクトのキーで実行すると課金され得ます。無料利用にはFree tierのキーが必要です。
-- Gemini Developer APIのみ使用し、Vertex AIには切り替えません。
-- **1発話につき1リクエスト**です。6発話の会話なら6リクエストです。
-  話者ごとの声の指定と実測タイムスタンプのため、発話別に合成します。
-- SDKの自動再試行を無効にし、429では`quota_exceeded`を返します。
-  自動の再試行、方式変更、別の有料モデルへのフォールバックは行いません。
-- 追加のローカル上限は既定で**1日50リクエスト（UTC日付）**。
-  会話全体の発話数を実行前に予約し、失敗分も消費扱いにします。
-  `output/.gemini-usage.sqlite3`に保存するため再起動後も維持します。
-  この上限はGoogleの無料枠や他アプリの利用量を検証するものではありません。
+Tunnel Clientを停止・再開してから、`list_tts_providers`でGeminiの`api_key_configured`が`true`になったことを確認します。
+音声生成を依頼するときに`provider`として`gemini`を指定してください。
+[Google公式のAPIキー設定手順](https://aistudio.google.com/docs/api-key)
+
+## Q&A / トラブルシューティング
+
+### カスタムMCPを追加できない
+
+会社・学校のワークスペースでは、管理者の設定でカスタムMCPの追加が制限される場合があります。
+利用中のアカウント・ワークスペースの設定を確認してください。
+[ChatGPTのカスタムMCP・権限の公式説明](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt)
+
+### トンネルを作成できない / 403になる / 一覧に表示されない
+
+トンネル作成者にはPlatform組織のTunnels Read + Manage、利用するキーの発行者にはRead + Useが必要です。
+トンネルID、APIキーの組織、有効期限を確認してください。
+組織のChatGPTで利用する場合は、対象ワークスペースへの関連付けも確認します。
+[Secure MCP Tunnelの公式手順](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)
+
+### APIキーの全文を再表示できない
+
+OpenAI Platformでキーの全文を確認できるのは作成時のみです。保存しなかった場合は新しいキーを作成してください。
+キーの値はチャット、コマンド本文、スクリーンショット、共有文書、Gitリポジトリへ貼り付けないでください。
+コード・設定ファイルには、キーの値ではなく環境変数やキーファイルへの参照を使います。
+[OpenAI公式のAPIキーの説明](https://help.openai.com/ja-jp/articles/4936850-where-do-i-find-my-openai-api-key)
+
+### キーファイルを読めない / 同名プロファイルがある
+
+キーファイルの保存先、空ファイルでないこと、所有者の読取権限を確認してください。
+同名プロファイルがある場合は上書きせず、既存の設定で`doctor --explain`を実行します。
+
+### `healthy` / `ready`が`false`になる
+
+`doctor --explain`と`runtimes status`を実行し、`ui_url`の管理画面で状態とログを確認してください。
+`doctor`の成功だけでは、ChatGPTからの呼び出し成功までは確認できません。
+新しいターミナルでは、手動設定冒頭の変数とトンネルIDを設定し直してください。
+
+### 最初の音声生成がタイムアウトする
+
+モデル取得が必要な場合は、[音声モデルの事前取得](#音声モデルの事前取得任意)とローカルのサンプル生成を済ませてから再試行します。
+接続確認の`list_tts_providers`はモデルをロードせず、Google APIも呼びません。
+方式一覧に表示されても、依存が未導入の方式やAPIキー未設定のGeminiは音声生成に使えません。
+
+### 音声ファイルのパスを開けない / 音声が表示されない
+
+`audio_path`はMCPサーバーが動くMac側のファイルパスであり、ダウンロードURLではありません。
+応答は標準の`AudioContent`（base64 WAV）を含みますが、再生・添付表示はクライアントの対応に依存します。
+
+### APIキーの利用上限を0ドルにできない
+
+設定画面が0ドルを受け付けない場合は、受け付ける正の金額を指定します。
+金額上限とAPI権限は別の設定であり、Tunnelsのみの権限設定は請求額が必ず0になる保証ではありません。
+ハードリミットの反映には時間がかかり、設定額を超える場合があります。
+[キー権限・利用上限の公式説明](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+
+### Macを再起動した / キーが期限切れになった
+
+この手順はMacログイン時の自動起動を設定しません。利用中はMacとTunnel Clientを稼働させてください。
+期限切れのキーは更新し、保存ファイルを差し替えてTunnel Clientを停止・再開します。
+再開後は`ready`とChatGPTからの呼び出しを確認してください。
+
+### Geminiのキーを設定したのに反映されない
+
+`.env.example`は設定例です。`.env`ファイルは自動では読み込まれません。
+MCPプロセスの起動時に`GEMINI_API_KEY`を環境変数として渡し、既に起動中なら停止・再開してください。
+問い合わせやログ共有の前には、APIキー、個人のトンネルID、組織ID、個人のファイルパスを除いてください。
+
+### Geminiは無料で使えるか / 割当エラーが出る
+
+- [Googleの公式料金表](https://aistudio.google.com/docs/pricing#gemini-3.8-flash-tts)と、利用プロジェクトの割当を確認してください。
+- 無料・有料の区分はGoogleのプロジェクト側で決まり、MCPは課金状態を判定できません。
+  有料プロジェクトのキーでは課金される場合があります。
 - Geminiを選ぶとタイ語本文がGoogleへ送信されます。日本語訳は送信しません。
-  Free tierでのデータ利用についてはGoogleの料金表・規約も確認してください。
+  Free tierでのデータ利用はGoogleの料金表・規約も確認してください。
+- 1発話につき1リクエストです。6発話の会話なら6リクエストを使用します。
+- 429では`quota_exceeded`を返します。自動再試行や、別方式・別モデルへの切り替えは行いません。
+- MCP側の日次上限は既定で50リクエスト（UTC日付）です。会話全体の発話数を実行前に予約し、失敗分も消費扱いにします。
+  使用量は`output/.gemini-usage.sqlite3`に保存され、再起動後も維持されます。
+  この上限はGoogleの無料枠や他アプリの利用量を検証するものではありません。
+
 
 ## ツールと声の選択
 
