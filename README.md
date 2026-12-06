@@ -13,9 +13,21 @@ dots / ChatGPTが作ったタイ語のA/B台本を、**参照音声なし**で�
 
 ## Quick Start
 
-専用SKILLをインストールし、AIの案内に従って、MCPサーバー・Tunnel Client・APIキーの設定から
-接続確認まで進める方法を予定しています。**この一括セットアップ用SKILLは未実装です。**
-現在は以下の手動設定を利用してください。
+個人用の[言語ドリルプラグイン](plugins/language-drill/README.md)を追加しました。
+学習、初期セットアップ、接続管理の3つのSKILLと、個人登録・Tunnel設定作成・接続確認の補助スクリプトを含みます。
+対象PCで実行できるAIなら、既存の接続・モデルを確認しながら導入を進められます。
+
+```sh
+# リポジトリ内で実行。まず変更内容だけを表示
+uv run --all-extras python plugins/language-drill/scripts/install_personal.py
+# 個人用コピーとmarketplaceエントリを保存
+uv run --all-extras python plugins/language-drill/scripts/install_personal.py --apply
+```
+
+保存後はChatGPTを再起動し、プラグイン一覧の個人marketplaceからインストールしてください。
+**Macへの個人登録は、クラウドのdotsへのSKILL配布・MCP接続を自動で行いません。**
+登録済みMCPとの関連付け、更新・非公開共有と検証範囲はプラグインのREADMEを参照してください。
+手動で導入する場合は以下の手順を使えます。公開マーケットプレイスへの提出は行いません。
 
 ## 事前準備
 

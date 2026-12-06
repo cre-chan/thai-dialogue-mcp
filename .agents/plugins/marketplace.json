@@ -1,0 +1,12 @@
+{
+  "name": "thai-dialogue-dev",
+  "interface": {"displayName": "Thai Dialogue 開発用"},
+  "plugins": [
+    {
+      "name": "language-drill",
+      "source": {"source": "local", "path": "./plugins/language-drill"},
+      "policy": {"installation": "AVAILABLE", "authentication": "ON_INSTALL"},
+      "category": "Education"
+    }
+  ]
+}
