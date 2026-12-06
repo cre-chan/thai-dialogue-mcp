@@ -145,9 +145,8 @@ ChatGPTの画面にこのJSONを貼る設定手順ではありません。
   "mcpServers": {
     "thai-dialogue": {
       "command": "uv",
-      "args": ["--directory", "/absolute/path/thai-dialogue-mcp", "run", "--locked", "--all-extras", "thai-dialogue-mcp"],
+      "args": ["--directory", "/absolute/path/thai-dialogue-mcp", "run", "--locked", "--all-extras", "thai-dialogue-mcp", "--provider", "wayu"],
       "env": {
-        "THAI_MCP_PROVIDER": "wayu",
         "THAI_MCP_OUTPUT_DIR": "/absolute/path/thai-dialogue-mcp/output"
       }
     }
@@ -228,18 +227,17 @@ ChatGPT / dotsでの再生・添付表示はクライアントの対応に依存
 ## オフラインと環境変数
 
 ローカルモデルと依存の準備後は、次のように実行できます。
-Geminiへの呼び出しはオフラインモードでは拒否します。
+`uv run`側の`--offline`は依存関係の取得を止め、`thai-dialogue-mcp`側の
+`--offline`はキャッシュ済みのモデルだけを使い、Geminiへの呼び出しを拒否します。
 
 ```sh
-THAI_MCP_OFFLINE=1 uv run --offline --all-extras thai-dialogue-mcp
+uv run --offline --all-extras thai-dialogue-mcp --offline
 ```
 
 | 変数 | 既定値・用途 |
 |---|---|
-| `THAI_MCP_PROVIDER` | `wayu`。`--provider`が優先 |
 | `THAI_MCP_OUTPUT_DIR` | `output`。WAV・JSON・Gemini利用カウンター |
 | `THAI_MCP_CACHE_DIR` | 出力先の親の`.cache`。既存の`HF_HOME`等を優先 |
-| `THAI_MCP_OFFLINE` | `1`でキャッシュのみ・Gemini禁止 |
 | `GEMINI_API_KEY` | Gemini用Free-tierプロジェクトのキー |
 | `GEMINI_TTS_MODEL` | `gemini-3.8-flash-tts`。タイ語用としてこのモデルのみ許可 |
 | `GEMINI_MAX_REQUESTS_PER_DAY` | `50`。Google枠とは別のローカル上限 |

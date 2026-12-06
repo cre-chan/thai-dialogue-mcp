@@ -43,7 +43,13 @@ def text_result(data: dict, *, error: bool = False) -> CallToolResult:
 
 
 def create_server(
-    *, renderer=None, output_dir: Path | None = None, host: str = "127.0.0.1", port: int = 3000
+    *,
+    renderer=None,
+    output_dir: Path | None = None,
+    default_provider: Provider = "wayu",
+    offline: bool = False,
+    host: str = "127.0.0.1",
+    port: int = 3000,
 ) -> FastMCP:
     mcp = FastMCP(
         "Thai Dialogue Audio",
@@ -54,10 +60,7 @@ def create_server(
         json_response=True,
     )
     destination = output_dir or Path(os.getenv("THAI_MCP_OUTPUT_DIR", "output")).resolve()
-    engine = renderer or ProviderPool(destination, offline=os.getenv("THAI_MCP_OFFLINE") == "1")
-    default_provider = os.getenv("THAI_MCP_PROVIDER", "wayu")
-    if default_provider not in CATALOG:
-        raise ValueError("THAI_MCP_PROVIDER must be wayu, vachana or gemini.")
+    engine = renderer or ProviderPool(destination, offline=offline)
     # One running generation; additional calls wait without blocking the event loop.
     generation_lock = asyncio.Lock()
 
@@ -200,24 +203,25 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=3000)
     parser.add_argument("--download-model", action="store_true")
+    parser.add_argument("--offline", action="store_true", help="Use cached local models only")
     parser.add_argument(
         "--provider",
         choices=list(CATALOG),
-        help="Default provider (otherwise THAI_MCP_PROVIDER or wayu)",
+        default="wayu",
+        help="Default provider (default: wayu)",
     )
     args = parser.parse_args()
-    if args.provider:
-        os.environ["THAI_MCP_PROVIDER"] = args.provider
     if args.download_model:
-        name = os.getenv("THAI_MCP_PROVIDER", "wayu")
         pool = ProviderPool(
             Path(os.getenv("THAI_MCP_OUTPUT_DIR", "output")).resolve(),
-            offline=os.getenv("THAI_MCP_OFFLINE") == "1",
+            offline=args.offline,
         )
-        pool.prepare(name)
-        print(f"Ready: {name}")
+        pool.prepare(args.provider)
+        print(f"Ready: {args.provider}")
         return
-    create_server(host=args.host, port=args.port).run(transport=args.transport)
+    create_server(
+        default_provider=args.provider, offline=args.offline, host=args.host, port=args.port
+    ).run(transport=args.transport)
 
 
 if __name__ == "__main__":
