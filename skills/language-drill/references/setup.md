@@ -1,125 +1,134 @@
-# 個人用セットアップの実行手順
+# AIが実行するセットアップ手順
 
-このファイルはSKILLの補助資料。実行できるホストを先に確かめ、未実施の手順を完了と報告しない。
-以下の変数は対象PC上で設定する。個人パスを配布物へ固定しない。
+ユーザーの希望と既存の許可を優先する。本人に渡すのはキー入力・ログイン・画面認証などの操作だけとし、
+実行できるコマンドを一つずつユーザーに転記させない。対象Macで実行できない場合は、その事実と必要な
+ローカルアクセスだけを案内し、クラウド側へのインストールをMacでの完了と報告しない。
+
+## 実行場所と接続経路
+
+- Mac内で実行するChatGPT/Codexから使う: ローカルstdio。Tunnelもそのキーも導入しない。
+- クラウドのチャットからMacのMCPを呼ぶ: Tunnelを利用し、その内側のMCPもstdio。
+- 既存接続が目的を満たすなら再利用する。使い方が不明な場合だけ、上のどちらかを確認する。
+
+AIが対象Mac上で実際の保存先・方式・プロファイル名・providerを把握し、以後同じ値を使う。
 
 ```sh
-# 既存のcheckoutがあれば、その実際の場所を指定する
 export THAI_MCP_REPO="/absolute/path/to/thai-dialogue-mcp"
 export THAI_SETUP_DIR="$HOME/.config/thai-dialogue"
+export THAI_PROFILE="thai-dialogue"
+export THAI_PROVIDER="wayu"
 ```
 
-補助スクリプトは、そのSKILLを読み込んだ実際のルートを使う。
-checkoutにある場合は `$THAI_MCP_REPO/skills/language-drill`、個人コピーは
-`$HOME/.agents/skills/language-drill-setup` または `language-drill-manage-connection`。
-存在を確かめて `THAI_DRILL_SKILL` に指定する。親を辿ってMCP本体があると推測しない。
+補助ツールの場所 `THAI_DRILL_SKILL` は、読み込んだSKILLの実際のルートを使う。
+例は `$HOME/.agents/skills/language-drill-setup`。開発用のcheckoutをユーザーに要求しない。
 
-## 1. 既存資源を調べる
+## 1. 既存資源と依存
 
-- `git --version`、`uv --version`、必要なら `brew --version` / `tunnel-client --version`。
-- checkoutの `git remote get-url origin`、`git rev-parse HEAD`、`git status --short`。
-  変更されたファイル名を把握し、ファイル全文・`.env`・秘密値を共有しない。
-- `.venv`、`uv.lock`、希望方式の導入・モデル取得状況、既存のCodex登録名、
-  `tunnel-client runtimes list`、対象プロファイルの有無を調べる。
-  既存の別名トンネル・プロファイルを見つけたら利用目的を照合して再利用する。
-- CLTがmacOSと不整合ならソフトウェアアップデートまたはApple公式CLTの更新を案内する。
-  CLTディレクトリの削除を自動実行しない。
+uv、Git、対象MCP、希望モデルの準備状況、登録済みサーバー名を確認する。Tunnelを使うときだけ
+Tunnel Client・既存プロファイル・runtimeを確認する。秘密値を含む設定全文や環境変数一覧を表示しない。
+モデルのキャッシュがあるだけでは推論成功としない。使える資源は再利用する。
 
-未取得の場合だけGitHubから新規ディレクトリへcloneし、取得コミットを記録する。
-GitHubはコード取得元として使い、常にmainの指示で同梱SKILL全体を置き換えない。
+MCPコードが未取得ならAIが公式リポジトリを取得し、必要な依存を入れる。
+ユーザーがPRや特定の配布版を指定した場合はそのコードを使用する。
+Pythonは3.11、依存はuv.lockに従う。利用するextraをsyncとrunで揃える。
+CLTがmacOSと不整合ならAppleのソフトウェアアップデートか公式CLT更新を案内し、CLTを削除しない。
 
 ```sh
 git clone https://github.com/cre-chan/thai-dialogue-mcp.git "$THAI_MCP_REPO"
 uv --directory "$THAI_MCP_REPO" sync --locked --all-extras
 ```
 
-必要な方式だけ導入する場合、sync/runのextraを揃える。既存のstart-mcp.shは仮想環境を直接起動する。
-
-## 2. 依存・モデル・音声を分けて確認する
-
-ツール一覧が取れてもモデルの取得・音声生成は未確認。`list_tts_providers` の
-`dependency_installed` がfalseなら、その方式を使う前に依存を導入する。
-既に使える希望方式のモデルを理由なく再取得しない。
+希望された方式だけモデルを準備し、音声の動作を確認する。WayuはCC-BY-NC-4.0、
+VachanaのモデルカードはMIT。Geminiは明示指定時だけ使用し、課金状態を推測しない。
 
 ```sh
-# 希望された方式だけ。ここではWayuを例にする
 uv --directory "$THAI_MCP_REPO" run --all-extras thai-dialogue-mcp \
-  --download-model --provider wayu
-
-# 実際の音声生成テスト。WAV・JSONをoutput/へ作る
-cd "$THAI_MCP_REPO"
-uv run --all-extras python examples/generate_sample.py --provider wayu
+  --download-model --provider "$THAI_PROVIDER"
 ```
 
-モデル取得済み環境ならオフライン動作も確認できる。WayuはCC-BY-NC-4.0、VachanaのモデルカードはMIT。
-Geminiは明示指定時だけ、無料枠とキーの設定を確認して使う。費用ゼロを保証しない。
+## 2-A. Mac内から直接利用する
 
-## 3. Mac内のstdio
-
-既存登録を確認してから、未登録なら実行する。
+未登録の場合、AIが `thai-dialogue-mcp-setup` を実行する。既存登録と競合したら無条件に上書きしない。
+設定の余分なコピーは残さず、対象項目だけを変更・検証する。
 
 ```sh
-uv --directory "$THAI_MCP_REPO" run --all-extras thai-dialogue-mcp-setup
+uv --directory "$THAI_MCP_REPO" run --all-extras thai-dialogue-mcp-setup --provider "$THAI_PROVIDER"
 ```
 
-Codexホストの設定であり、クラウドのdotsには自動適用されない。
-クライアントがMCPを起動するため、別ターミナルで同じstdioプロセスを常駐させる必要はない。
+クライアントがstdioプロセスを起動する。ユーザーに別サーバーを常駐させる操作を求めない。
+この経路を使う場合は次のTunnel手順を飛ばす。
 
-## 4. Secure MCP Tunnel（クラウドから利用する場合）
+## 2-B. クラウドからTunnel経由で利用する
 
-1. `brew install openai/tools/tunnel-client`（未導入の場合）。公式はmacOSでHomebrewを推奨。
-2. Platformの既存トンネル・組織・対象ChatGPTワークスペースの関連付けを確認する。
-   既存IDを再利用するか、依頼に基づいて新規作成する。
-3. runtimeキーはTunnels Read/Use。作成・変更・削除のRead/Manageとは区別する。
-   キーはユーザーが対象PCの非公開ファイルに保存する。所有者のみ読める権限を設定し、本文は読んで表示しない。
-4. ローカル設定をプレビューし、確認後 `--apply` を付けてプロファイルを作る。
+未導入の場合だけ `brew install openai/tools/tunnel-client` を実行する。
+既存トンネル・対象Platform組織とChatGPTワークスペースの関連付けを確認する。
+作成・変更・削除のRead/Manage権限と、維持用キーのRead/Use権限を区別する。
+
+### キーの選択と入力
+
+既存キーがある場合は「再利用」「更新」「接続専用の別キー」のどれを望むか、既に与えられた指示から判断する。
+不明なら共有への影響を示して選んでもらう。再利用ならファイルを変更しない。
+更新なら発行元で新しいキーを用意して別の入力先へ保存する。既存キーのバックアップは作らない。
+新接続の確認後、旧キーが他に使われていなければ発行元で失効させ、古い入力ファイルを削除する。
+共用キーは残し、その理由を報告する。
+
+入力先を決めたらAIが新規ファイルを用意し、テキストエディットで開く。
+`prepare_key_file.py` は既存の非空ファイルを上書きせず、ディレクトリ700・ファイル600を確認する。
+キー本文は読み取らず、存在・サイズ・所有者・権限だけを使う。
 
 ```sh
-# THAI_TUNNEL_IDは実際のID、runtime.keyはローカルに保存済みの非公開キー
+export THAI_KEY_FILE="$THAI_SETUP_DIR/secrets/runtime.key"
+"$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/prepare_key_file.py" \
+  --path "$THAI_KEY_FILE" --open
+```
+
+ユーザーには「開いたファイルへキーの値だけを貼り付け、標準テキストで保存してください」と伝える。
+保存後はAIが `--check` で内容を表示せず権限と非空を再確認する。
+
+```sh
+"$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/prepare_key_file.py" \
+  --path "$THAI_KEY_FILE" --check
+```
+
+### プロファイルと起動
+
+実際のトンネルIDを `THAI_TUNNEL_ID` に設定し、キー値ではなくファイル参照を渡す。
+同名プロファイルがあれば再利用するか別名を `THAI_PROFILE` に設定する。
+作成・診断・起動・停止・状態確認で選択した名前を変えない。
+
+```sh
 "$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/configure_tunnel.py" \
-  --project-dir "$THAI_MCP_REPO" --provider wayu \
-  --tunnel-id "$THAI_TUNNEL_ID" --key-file "$THAI_SETUP_DIR/secrets/runtime.key" \
-  --profile-dir "$THAI_SETUP_DIR/profiles" --name thai-dialogue
+  --project-dir "$THAI_MCP_REPO" --provider "$THAI_PROVIDER" \
+  --tunnel-id "$THAI_TUNNEL_ID" --key-file "$THAI_KEY_FILE" \
+  --profile-dir "$THAI_SETUP_DIR/profiles" --name "$THAI_PROFILE"
 ```
 
-Tunnel Clientが指定したMCPをstdioの子プロセスとして起動する。
-別のローカルサーバーを常駐させる必要はない。音声方式は `--provider` で指定する。
-名前の競合時は既存プロファイルを再利用するか、別名を指定し、黙って上書きしない。
+AIがプレビューを確認し、同じコマンドに `--apply` を付けて作成する。CLIの引数は実バージョンのヘルプで照合する。
+診断・フォアグラウンド起動の例:
 
 ```sh
-tunnel-client doctor --profile thai-dialogue --profile-dir "$THAI_SETUP_DIR/profiles" --explain --json
-# フォアグラウンド起動。現在のターミナルを開いたままにする
-tunnel-client run --profile thai-dialogue --profile-dir "$THAI_SETUP_DIR/profiles"
+tunnel-client doctor --profile "$THAI_PROFILE" --profile-dir "$THAI_SETUP_DIR/profiles" --explain
+tunnel-client run --profile "$THAI_PROFILE" --profile-dir "$THAI_SETUP_DIR/profiles"
 ```
 
-CLIの引数は利用バージョンの `help quickstart` / 各コマンドの `--help` で照合する。
-常駐管理を希望する場合は既存の `runtimes connect` またはHomebrewサービスを使い、
-同じトンネルの別runtimeとの並行起動を避ける。フォアグラウンドの場合はCtrl+Cで停止する。
-起動ログだけではreadyと判断せず、CLIのstatusまたは管理UIのhealth/ready/pollingを確認する。
+常駐管理を選んだ場合も、同じ `THAI_PROFILE` をruntimeのaliasとしてstatus/stopまで使う。
+既存runtimeがある場合はその実際のaliasを維持する。複数runtimeを同じトンネルで並行起動しない。
+AIが構造化結果を解析するときだけ `--json` を付ける。ユーザー向けのコマンドや説明は通常表示と日本語を使う。
 
-## 5. 接続とChatGPT登録
+ChatGPTのPluginsでカスタムMCPを追加し、接続Tunnelと実際のIDを選ぶ。既存登録があれば再利用する。
+本人が必要な認証・同意を終えた後、AIが実ツールの呼び出しを確認する。
 
-ローカルの安全なプローブ:
+## 3. 設定した子プロセスと同じ構成で診断する
 
 ```sh
 "$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/check_mcp.py" \
-  --project-dir "$THAI_MCP_REPO"
+  --project-dir "$THAI_MCP_REPO" --provider "$THAI_PROVIDER"
 ```
 
-`check_mcp.py` は一時接続して必須2ツールを発見し、`list_tts_providers` を呼んで終了する。
-モデルはロードせず、音声生成やGoogle APIは呼ばない。依存はMCP本体の仮想環境を利用する。
+このプローブは同じproviderとstdio引数でMCPを起動する。モデルをロードせず、Google APIも呼ばない。
+失敗時は段階・HTTPステータス・数値のRetry-After・既知の原因だけを報告し、秘密や生のログは共有しない。
+429・認証エラーを自動再試行しない。接続の成功を音声生成成功と扱わない。
 
-ChatGPTのPlugins → ＋ → カスタムMCPサーバー追加 → 接続Tunnel → 実際のIDを選択し、
-登録・インストールする。既に登録済みならそれを再利用する。必要なワークスペース権限を確認する。
-認証なしのローカルMCPでも、Tunnelのruntimeキーと権限は必要。
-
-同じチャットから `list_tts_providers` を実行できたら接続確認済み。
-その後、希望されたローカル方式で10〜30秒の音声を生成し、クライアントの表示を確認する。
-プローブだけならChatGPTでの接続・表示は未確認とする。
-
-## 6. 個人用SKILLを読み込む
-
-SKILLのREADMEに従って3つの個人用SKILLを `~/.agents/skills/` にコピーする。
-そのホストのSKILL一覧を確認し、必要ならChatGPT/Codexを再起動する。
-Macへの導入だけではクラウドのdotsには反映されない。
-SKILLの読み込みと、MCPへの認証・接続許可は別に確認する。
+最後に、実際に利用するチャットで `list_tts_providers` を呼び、希望方式で10〜30秒の音声を生成する。
+音声が画面で表示・再生できるかはユーザーにも確認する。結果は「接続済み」「音声生成済み」
+「再生確認待ち」のように、実際に確認した状態を日本語で伝える。

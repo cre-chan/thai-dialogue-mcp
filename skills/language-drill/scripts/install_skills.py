@@ -6,7 +6,6 @@ import argparse
 import json
 import tempfile
 from pathlib import Path
-from uuid import uuid4
 
 RESOURCES = {
     "language-drill-practice": ["drill.md"],
@@ -22,7 +21,12 @@ def build_skills(source: Path) -> dict[str, dict[str, bytes]]:
         paths = {"SKILL.md": source / name / "SKILL.md"}
         paths.update({f"references/{ref}": source / "references" / ref for ref in references})
         if name != "language-drill-practice":
-            for script in ("check_mcp.py", "configure_tunnel.py"):
+            for script in (
+                "check_mcp.py",
+                "configure_tunnel.py",
+                "safe_diagnostics.py",
+                "prepare_key_file.py",
+            ):
                 paths[f"scripts/{script}"] = source / "scripts" / script
         for path in paths.values():
             if path.is_symlink() or not path.resolve().is_relative_to(source.resolve()):
@@ -60,7 +64,6 @@ def install(skills_dir: Path, source: Path, *, apply=False, update=False) -> dic
         "status": "planned" if changed else "unchanged",
         "skills_dir": str(skills_dir),
         "changed": changed,
-        "backups": [],
     }
     if not apply or not changed:
         return result
@@ -74,19 +77,17 @@ def install(skills_dir: Path, source: Path, *, apply=False, update=False) -> dic
                 path.write_bytes(content)
         for name in changed:
             target = skills_dir / name
-            backup = None
+            previous = None
             if target.exists():
-                # Keep backups outside the discovery directory to avoid duplicate skills.
-                backup_dir = skills_dir.parent / "skill-backups"
-                backup_dir.mkdir(exist_ok=True, mode=0o700)
-                backup = backup_dir / f"{name}-{uuid4().hex[:8]}"
-                target.rename(backup)
-                result["backups"].append(str(backup))
+                # Only hold the old directory during replacement; leave no saved old copy.
+                previous = stage / "previous" / name
+                previous.parent.mkdir(exist_ok=True)
+                target.rename(previous)
             try:
                 (stage / name).rename(target)
             except OSError:
-                if backup:
-                    backup.rename(target)
+                if previous:
+                    previous.rename(target)
                 raise
     result["status"] = "installed"
     return result
@@ -96,7 +97,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="個人用SKILLをコピー（既定はプレビュー）")
     parser.add_argument("--skills-dir", type=Path, default=Path.home() / ".agents/skills")
     parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--update", action="store_true", help="既存SKILLをバックアップして更新")
+    parser.add_argument(
+        "--update", action="store_true", help="既存SKILLを更新。旧コピーは保存しません"
+    )
+    parser.add_argument("--json", action="store_true", help="AI解析用の構造化出力")
     args = parser.parse_args()
     try:
         result = install(
@@ -107,9 +111,18 @@ def main() -> None:
         )
     except (OSError, ValueError) as exc:
         parser.exit(1, f"SKILLを保存できませんでした。{exc}\n")
-    print(json.dumps(result, ensure_ascii=False, indent=2))
-    print("保存後は、そのホストのChatGPT/CodexでSKILLの一覧を確認してください。")
-    print("MCP設定・トンネル・APIキーは変更しません。クラウドのdotsへの反映は別途確認が必要です。")
+    if args.json:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+    else:
+        print(
+            {"planned": "保存予定", "installed": "保存完了", "unchanged": "変更なし"}[
+                result["status"]
+            ]
+        )
+        for name in result["changed"]:
+            print(f"  {name}")
+        print("保存後は、そのホストのChatGPT/CodexでSKILLの一覧を確認してください。")
+        print("MCP設定・トンネル・APIキーは変更しません。")
 
 
 if __name__ == "__main__":

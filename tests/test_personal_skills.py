@@ -1,15 +1,20 @@
 """Protect existing personal skills and secret references in the standalone helpers."""
 
 import argparse
+import asyncio
 import importlib.util
+import json
 import re
 import shlex
+import subprocess
 import sys
+import zipfile
 from pathlib import Path
 
 import pytest
 
 BUNDLE = Path(__file__).resolve().parents[1] / "skills/language-drill"
+sys.path.insert(0, str(BUNDLE / "scripts"))
 
 
 def load_script(name):
@@ -38,7 +43,7 @@ def test_install_preview_preserves_other_skills_and_is_idempotent(tmp_path):
     assert not (tmp_path / "skill-backups").exists()
 
 
-def test_update_backs_up_edits_outside_skill_discovery(tmp_path):
+def test_update_does_not_leave_saved_old_skill_copies(tmp_path):
     destination = tmp_path / "skills"
     installer.install(destination, BUNDLE, apply=True)
     name = "language-drill-practice"
@@ -49,11 +54,9 @@ def test_update_backs_up_edits_outside_skill_discovery(tmp_path):
     assert document.read_text() == "my local edits"
     result = installer.install(destination, BUNDLE, apply=True, update=True)
     assert result["changed"] == [name]
-    backup = Path(result["backups"][0])
-    assert backup.parent == tmp_path / "skill-backups"
-    assert (backup / "SKILL.md").read_text() == "my local edits"
     assert document.read_text() != "my local edits"
     assert len(list(destination.glob("*/SKILL.md"))) == 3
+    assert list(tmp_path.iterdir()) == [destination]
 
 
 def test_installed_skills_have_self_contained_references_and_scripts(tmp_path):
@@ -159,3 +162,236 @@ def test_helpers_reject_network_target_options(tunnel_args, monkeypatch, capsys,
         module.main()
     assert exc.value.code == 2
     assert "unrecognized arguments" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("status", [429, 401])
+def test_nested_http_diagnostics_keep_only_allowed_fields(status):
+    import httpx
+
+    diagnostics = load_script("safe_diagnostics")
+    response = httpx.Response(
+        status,
+        headers={"Retry-After": "17", "Authorization": "sk-secret"},
+        request=httpx.Request("GET", "https://private.example/?key=sk-secret"),
+        text="sk-secret response body",
+    )
+    error = httpx.HTTPStatusError("sk-secret message", request=response.request, response=response)
+    wrapped = ExceptionGroup("sk-secret wrapper", [ExceptionGroup("nested", [error])])
+    detail = diagnostics.exception_details(wrapped, "initialize")
+    assert detail == {
+        "error": "http_error",
+        "stage": "initialize",
+        "http_status": status,
+        "retry_after_seconds": 17,
+    }
+    assert "sk-secret" not in json.dumps(detail)
+
+
+def test_connection_diagnostics_hide_exception_text():
+    diagnostics = load_script("safe_diagnostics")
+    wrapped = ExceptionGroup("private", [ConnectionError("sk-secret connection details")])
+    assert diagnostics.exception_details(wrapped, "launch") == {
+        "stage": "launch",
+        "error": "connection_failed",
+    }
+
+
+@pytest.mark.parametrize("retry", ["sk-secret", "999999999", "Wed, 21 Oct 2026 07:28:00 GMT"])
+def test_retry_after_output_is_numeric_and_bounded(retry):
+    import httpx
+
+    response = httpx.Response(
+        429, headers={"Retry-After": retry}, request=httpx.Request("GET", "https://example.test")
+    )
+    error = httpx.HTTPStatusError("private", request=response.request, response=response)
+    detail = load_script("safe_diagnostics").exception_details(error, "list_tools")
+    assert detail["http_status"] == 429
+    assert "retry_after_seconds" not in detail
+
+
+def test_probe_failure_reports_stage_without_retry(monkeypatch, capsys, tmp_path):
+    import httpx
+
+    module = load_script("check_mcp")
+    calls = []
+
+    async def fail(args, state):
+        calls.append(args.provider)
+        state["stage"] = "list_tts_providers"
+        response = httpx.Response(
+            429, headers={"Retry-After": "13"}, request=httpx.Request("GET", "https://example.test")
+        )
+        error = httpx.HTTPStatusError("sk-secret", request=response.request, response=response)
+        raise ExceptionGroup("private", [error])
+
+    monkeypatch.setattr(module, "probe", fail)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["check_mcp", "--project-dir", str(tmp_path), "--provider", "vachana", "--json"],
+    )
+    with pytest.raises(SystemExit) as exc:
+        module.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    detail = json.loads(output.out)
+    assert detail["stage"] == "list_tts_providers"
+    assert detail["http_status"] == 429
+    assert detail["retry_after_seconds"] == 13
+    assert calls == ["vachana"]
+    assert "sk-secret" not in output.out + output.err
+
+
+@pytest.mark.parametrize(
+    ("message", "reason"),
+    [
+        ("unknown flag: --private sk-secret", "unsupported_option"),
+        ("permission denied: sk-secret", "permission_denied"),
+    ],
+)
+def test_init_failure_retains_exit_code_and_sanitized_reason(
+    tunnel_args, monkeypatch, capsys, message, reason
+):
+    module = load_script("configure_tunnel")
+    monkeypatch.setattr(module.shutil, "which", lambda _: "/test/tunnel-client")
+    monkeypatch.setattr(
+        module.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a[0], 64, "sk-secret output", message),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "configure_tunnel",
+            "--project-dir",
+            str(tunnel_args.project_dir),
+            "--profile-dir",
+            str(tunnel_args.profile_dir),
+            "--tunnel-id",
+            tunnel_args.tunnel_id,
+            "--key-file",
+            str(tunnel_args.key_file),
+            "--apply",
+            "--json",
+        ],
+    )
+    with pytest.raises(SystemExit) as exc:
+        module.main()
+    assert exc.value.code == 1
+    output = capsys.readouterr()
+    detail = json.loads(output.out.splitlines()[-1])
+    assert detail == {"stage": "tunnel_init", "exit_code": 64, "error": reason}
+    assert "sk-secret" not in output.out + output.err
+    assert not tunnel_args.profile_dir.exists()
+
+
+def test_probe_launches_the_configured_provider_with_real_stdio(tunnel_args):
+    module = load_script("check_mcp")
+    repo = BUNDLE.parents[1]
+    (tunnel_args.project_dir / "scripts/start-mcp.sh").write_bytes(
+        (repo / "scripts/start-mcp.sh").read_bytes()
+    )
+    executable = tunnel_args.project_dir / ".venv/bin/thai-dialogue-mcp"
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        + """
+import argparse
+from mcp.server.fastmcp import FastMCP
+p = argparse.ArgumentParser()
+p.add_argument('--provider')
+p.add_argument('--transport')
+args = p.parse_args()
+mcp = FastMCP('provider-check')
+@mcp.tool()
+def list_tts_providers() -> dict:
+    return {'default_provider': args.provider, 'providers': []}
+@mcp.tool()
+def synthesize_thai_dialogue() -> str:
+    raise RuntimeError('speech must not be called during probe')
+mcp.run(transport=args.transport)
+"""
+    )
+    executable.chmod(0o700)
+    result = asyncio.run(
+        module.probe(
+            argparse.Namespace(project_dir=tunnel_args.project_dir, provider=tunnel_args.provider)
+        )
+    )
+    command, _ = tunnel.profile_command(tunnel_args, "tunnel-client")
+    child = shlex.split(command[command.index("--mcp-command") + 1])
+    assert child[child.index("--provider") + 1] == result["default_provider"] == "vachana"
+    assert result["audio_generation"] == "not_tested"
+
+
+def test_skill_preview_does_not_sync_mcp_dependencies(tmp_path):
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(BUNDLE / "scripts/install_skills.py"),
+            "--skills-dir",
+            str(tmp_path / "skills"),
+            "--json",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert json.loads(result.stdout)["status"] == "planned"
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_private_key_input_is_prepared_and_checked_without_reading(tmp_path, monkeypatch):
+    module = load_script("prepare_key_file")
+    path = tmp_path / "secrets/runtime.key"
+    assert module.prepare(path)["has_content"] is False
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+    path.write_text("sk-secret")
+    monkeypatch.setattr(Path, "read_text", lambda *a, **kw: pytest.fail("key text was read"))
+    monkeypatch.setattr(Path, "read_bytes", lambda *a, **kw: pytest.fail("key bytes were read"))
+    assert module.check(path)["has_content"] is True
+    with pytest.raises(FileExistsError):
+        module.prepare(path)
+    assert len(list(path.parent.iterdir())) == 1
+
+
+def test_key_check_rejects_bad_permissions_and_links(tmp_path):
+    module = load_script("prepare_key_file")
+    path = tmp_path / "secrets/runtime.key"
+    module.prepare(path)
+    path.write_text("sk-secret")
+    path.chmod(0o644)
+    with pytest.raises(ValueError):
+        module.check(path)
+    link = tmp_path / "linked-key"
+    link.symlink_to(path)
+    with pytest.raises(ValueError):
+        module.prepare(link)
+
+
+def test_distributed_zip_matches_sources_and_has_only_self_contained_skills(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "build_skill_bundle", BUNDLE.parents[1] / "scripts/build_skill_bundle.py"
+    )
+    builder = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(builder)
+    first = builder.build(tmp_path / "first.zip")
+    second = builder.build(tmp_path / "second.zip")
+    assert first.read_bytes() == second.read_bytes() == builder.OUTPUT.read_bytes()
+    with zipfile.ZipFile(first) as archive:
+        assert all(
+            name.startswith("language-drill-skills/") and ".." not in Path(name).parts
+            for name in archive.namelist()
+        )
+        assert "language-drill-skills/Install.applescript" in archive.namelist()
+        archive.extractall(tmp_path / "extracted")
+    root = tmp_path / "extracted/language-drill-skills"
+    for name in installer.RESOURCES:
+        assert (root / name / "SKILL.md").is_file()
+    for doc in root.rglob("*.md"):
+        for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", doc.read_text()):
+            if "://" not in link:
+                assert (doc.parent / link).resolve().is_relative_to(root.resolve())
+                assert (doc.parent / link).is_file()

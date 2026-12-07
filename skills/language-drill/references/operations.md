@@ -1,83 +1,83 @@
-# 共通設定と接続管理
+# AIが実行する接続管理
 
-## 設定の所在
+## 対象と状態を確認する
 
-| 資源 | 既定の場所/管理者 |
-|---|---|
-| SKILL原本 | GitHub checkoutの `skills/language-drill/` |
-| 個人用コピー | `~/.agents/skills/language-drill-*`（installerのskills-dirで変更可能） |
-| SKILLの更新バックアップ | 既定は `~/.agents/skill-backups/`。検出先の外へ保存 |
-| ローカルstdio登録 | `CODEX_HOME/config.toml`、未設定なら `~/.codex/config.toml` |
-| Tunnelプロファイル | 例 `~/.config/thai-dialogue/profiles/`。既存CLIの実際のprofile_pathを優先 |
-| runtimeキー参照 | 例 `file:~/.config/thai-dialogue/secrets/runtime.key`。実設定では絶対パスを使う |
-| 生成物/モデル | MCP checkoutの `output/` / `.cache/`。環境変数で変更されている可能性あり |
-| OpenAI側トンネル/関連付け | 利用するPlatform組織とChatGPTワークスペース |
+SKILLの保存先は `~/.agents/skills/language-drill-*`、MCPのローカルstdio設定は
+`CODEX_HOME/config.toml` または `~/.codex/config.toml`。Tunnelのプロファイルとキーの保存先は実際の設定を調べる。
+余分なバックアップやキーの複製を作らない。設定全文・キー本文・環境変数一覧は表示しない。
 
-APIキーはGit・スキル・引数に値を書かず、`file:` または環境変数参照で扱う。
-キーの存在・サイズ・権限だけを確認し、本文をprint/catしない。
-Gemini用キーとTunnel用キーは別物。キー値の保存/更新はユーザーがローカルで行う。
-トンネルIDは認証情報ではないが個人設定として扱い、配布物へ固定しない。
+対象Macで実行するローカルstdioと、クラウドからのTunnel経由stdioを区別する。
+Mac内から直接使える目的にTunnelを必須にしない。キーとプロファイルの共用を確認してから変更する。
+接続済みMCPの利用権限と、対象PCのコマンド実行権限は別。
 
-## 読み取り専用で最初に確認すること
-
-1. どのコンピューターか、ローカル/クラウド、どの接続・プロファイルか。
-2. ローカル実行権限の有無、uv / Tunnel Clientの存在・バージョン。
-3. 対象checkoutのコミット・変更、設定名・通信方式・キー参照の有無。
-4. 対象CLIの `--help`。手順例のCLIバージョンと異なる場合は利用環境を優先。
+利用するprovider、`THAI_PROFILE`、実際のruntime aliasを保持する。ユーザー向けの例:
 
 ```sh
 tunnel-client runtimes list
-tunnel-client runtimes status thai-dialogue --json
-tunnel-client doctor --profile thai-dialogue --profile-dir "$THAI_SETUP_DIR/profiles" --explain --json
+tunnel-client runtimes status "$THAI_PROFILE"
+tunnel-client doctor --profile "$THAI_PROFILE" --profile-dir "$THAI_SETUP_DIR/profiles" --explain
 ```
 
-`runtimes status` はCLI管理runtime用。フォアグラウンドrunやHomebrewサービスを
-管理しているときは、そのプロセスの管理UI・サービス状態も調べる。
-`process_running=true` だけでは接続済みとしない。`healthy` と `ready`、実際のMCP呼び出しを照合する。
-CLTのエラーはAppleの更新を案内し、削除コマンドで自動修復しない。
+AIが結果を解析するときだけ `--json` を付ける。ユーザーにはJSONを読ませず、
+「停止済み」「接続準備が未完了」「ChatGPTからの呼び出しは未確認」のように説明する。
+フォアグラウンドやHomebrewサービスの場合は、その起動管理方法に応じて状態を調べる。
+process_runningだけで完了とせず、healthy/ready、実ツール、音声、クライアントの再生を分けて確認する。
 
-## 更新・方式変更
+## 更新・接続変更
 
-1. 既存の別接続が同じTunnelやキーを使っていないか確認し、元設定を非公開バックアップへ保存する。
-2. `configure_tunnel.py` で別名プロファイルに候補を作る。stdioの起動コマンドと音声方式を明示する。
-3. 候補をdoctorで検証。稼働中の旧runtimeを特定して停止する。
-4. 候補で起動しreadyと実ツールを確認。失敗時は候補を停止して旧設定へ戻す。
-5. 旧設定/キーの削除は別の依頼として扱う。
+SKILLは新しい配布ZIPから更新する。旧版のバックアップは残さない。
+MCPのコード開発・checkout・テスト手順はリポジトリのAGENTS.mdに従う開発作業であり、利用者の更新条件にしない。
 
-APIキーを更新した場合はプロセスも再起動して検証する。Googleの有料利用へ自動変更しない。
-既定providerを変えるときはstdioの起動引数を変更して再起動する。
-コードを更新する場合は、ユーザーの編集を維持できる方法を選び、適用前後のコミットを報告する。
+接続先・provider・キーを変える場合は、新しい候補設定を作って検証する。
+同名プロファイルを上書きせず、選択した名前を作成から診断・起動まで一貫して使う。
+切り替える際は旧runtimeを停止し、同じトンネルで並行起動しない。
+既存設定は実際の切り替えが成功するまでその場所に置き、別のバックアップへコピーしない。
+失敗時は候補を停止して元の設定で再開する。成功後、共用でない不要な旧設定を片付ける。
+
+### キーの扱い
+
+既存接続の再利用だけでキー更新まで許可されたと判断しない。
+ユーザーの指示が不明なら次の選択を、共有への影響とともに確認する。
+
+- 既存キーを再利用: 本文も保存先も変更しない。
+- キーを更新: 新しいキーを別の入力先へ用意し、新接続を検証後に旧キーを発行元で失効させる。
+- 専用キーを別保存: 共用キーを変更せず、その接続だけに新しい参照を設定する。
+
+キーの入力先はprepare_key_file.pyで用意し、本人がローカルで入力する。
+キーの値をバックアップしない。検証前に旧キーを失効させない。検証後は共用でない旧キーを失効・削除し、
+共用で残すキーとその理由も報告する。プロファイルだけを戻しても、上書きしたキーは復元できない。
 
 ## 停止・削除
 
-停止だけを頼まれた場合、CLI管理なら対象aliasの `runtimes stop`、フォアグラウンドならCtrl+C、
-Homebrew管理なら該当サービスのstopを使う。広いプロセス名で一括killしない。
-stdioは親クライアント停止でMCP子プロセスも終了する。
+「止める」は対象のruntimeだけを停止する。設定やキーは残す。
+CLI管理なら特定のaliasにruntimes stop、フォアグラウンドはそのプロセスへCtrl+C、
+Homebrewなら該当サービスのstopを使う。広いプロセス名で一括killしない。
+stdioは親クライアント停止で子MCPも終了する。
 
-個人用SKILLをアンインストールする場合:
+SKILLだけの削除は、対象のlanguage-drill-で始まる3ディレクトリだけを削除する。
+他のSKILL、MCP、トンネル、キー、モデル、生成物は残す。バックアップを作らない。
 
-1. 対象の `~/.agents/skills/language-drill-practice`、`language-drill-setup`、
-   `language-drill-manage-connection` のどれを削除するか確認する。
-2. 必要なバックアップをSKILLの検出先の外へ保存し、対象のディレクトリだけを削除する。
-3. SKILLを再読み込みして一覧を確認する。他のSKILLのディレクトリは残す。
-4. MCPサーバー・トンネル・キー・モデル・生成WAVの削除は、それぞれ別操作として対象を指定する。
+「完全撤去」の場合は、AIが次を区別して一覧にし、共有資源への影響を確認して実施する。
 
-OpenAI側トンネルを削除する場合は、Platformの該当組織・ID・共有への影響を照合する。
-Read/Manage権限を使って該当トンネルだけを削除する。維持用のキーを管理者キーへ置き換えない。
-キーの失効はそのキーを使う他のプロセスへも影響する。モデル・出力の削除と混同しない。
+1. 対象runtimeとMCPを停止する。
+2. 対象のChatGPT/MCP登録、ローカルプロファイルとSKILLを削除する。
+3. 共用でないOpenAI側トンネルを削除する。Read/Manageと維持用のRead/Useは分ける。
+4. Tunnelの実行キーとGeminiキーについて、専用か共用か、他の接続で使用中か確認する。
+   不要な専用キーは発行元の管理画面で失効させる。本人の画面操作が必要ならその画面を案内する。
+5. 失効と共有への影響を確認した後、不要なローカルのキーファイルを削除する。
+   ローカルファイルの削除だけではキーは失効しない。
+6. 依頼に含まれるモデル・生成音声・MCPのコードを対象に限定して削除する。
 
-## 報告形式
+発行元での失効とローカルファイル削除を別々に報告する。確認できなければ「キー失効は未確認」と明記する。
+共用で残した資源も理由を示す。OpenAIのキーはPlatformのAPI keys、GeminiはGoogle AI StudioのAPI keysで扱う。
 
-| 確認項目 | 結果 |
-|---|---|
-| 変更した資源/理由 | 実際に実行した操作だけ |
-| ローカルプローブ | 成功・失敗・未実施 |
-| Tunnelのready | 成功・失敗・未実施/対象外 |
-| ChatGPT/dotsの実ツール | 成功・失敗・未実施 |
-| 方式ごとの実音声 | 実測秒数・エラー・未実施 |
-| クライアントの音声表示 | 確認済み・未確認 |
-| 残した資源/復旧方法 | プロファイル、停止状態、バックアップ、次の操作 |
+## 完了の報告
+
+操作と理由を日本語で短く伝え、状態を「接続済み」「停止済み」「登録削除済み」「失効済み」
+「未確認」と具体的に示す。CLIを実行しただけでその先の認証や再生も成功したと報告しない。
+接続、実音声、画面での再生、キー失効、残した資源をそれぞれ区別する。
 
 公式: [Tunnel管理](https://platform.openai.com/settings/organization/tunnels)、
-[CLI](https://github.com/openai/tunnel-client)、
+[OpenAIのAPIキー](https://platform.openai.com/settings/organization/api-keys)、
+[GeminiのAPIキー](https://aistudio.google.com/api-keys)、
 [ChatGPT Plugins](https://chatgpt.com/plugins)。

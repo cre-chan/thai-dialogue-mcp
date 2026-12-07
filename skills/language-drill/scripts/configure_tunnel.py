@@ -10,6 +10,8 @@ import stat
 import subprocess
 from pathlib import Path
 
+from safe_diagnostics import exception_details, process_details
+
 
 def profile_command(args: argparse.Namespace, executable: str) -> tuple[list[str], Path]:
     import re
@@ -78,38 +80,60 @@ def main() -> None:
         help="stdio子プロセスの既定方式（省略時wayu）",
     )
     parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--json", action="store_true", help="AI解析用の構造化出力")
     args = parser.parse_args()
     try:
         executable = shutil.which("tunnel-client")
         if args.apply and executable is None:
             raise ValueError("tunnel-clientを先にインストールしてください。")
         command, profile = profile_command(args, executable or "tunnel-client")
-        print(
-            json.dumps(
-                {"status": "planned", "profile": str(profile), "command": shlex.join(command)},
-                ensure_ascii=False,
-                indent=2,
-            ),
-            flush=True,
-        )
+        if args.json and not args.apply:
+            print(
+                json.dumps(
+                    {"status": "planned", "profile": str(profile), "command": shlex.join(command)},
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                flush=True,
+            )
+        elif not args.json:
+            print(f"作成予定のstdioプロファイル: {profile}", flush=True)
         if args.apply:
             completed = subprocess.run(
                 command, capture_output=True, text=True, check=False, timeout=30
             )
             if completed.returncode or not profile.is_file():
-                # Third-party diagnostics may contain private IDs/keys. Do not echo them.
-                raise ValueError(
-                    "initに失敗しました。対象MacでCLIのヘルプと設定を確認してください。"
+                detail = process_details(completed.returncode, completed.stdout, completed.stderr)
+                if not completed.returncode:
+                    detail["error"] = "profile_not_created"
+                print(
+                    json.dumps(detail, ensure_ascii=False)
+                    if args.json
+                    else f"設定を作成できませんでした。原因: {detail['error']}、終了コード: {detail['exit_code']}"
                 )
+                raise SystemExit(1)
             profile.chmod(0o600)
             print(
-                "プロファイルを作成しました。次はdoctorで診断してください。起動・接続は未確認です。"
+                json.dumps({"status": "created", "profile": str(profile)}, ensure_ascii=False)
+                if args.json
+                else "プロファイルを作成しました。次はdoctorで診断してください。起動・接続は未確認です。"
             )
     except subprocess.TimeoutExpired:
-        parser.exit(
-            1, "initがタイムアウトしました。プロファイルの有無を確認してから再開してください。\n"
+        print(
+            json.dumps({"error": "timeout", "stage": "tunnel_init"})
+            if args.json
+            else "initがタイムアウトしました。プロファイルの有無を確認してから再開してください。"
         )
-    except (OSError, ValueError) as exc:
+        raise SystemExit(1) from None
+    except OSError as exc:
+        detail = exception_details(exc, "tunnel_init" if args.apply else "validation")
+        print(
+            json.dumps(detail, ensure_ascii=False)
+            if args.json
+            else f"設定を作成できませんでした。原因: {detail['error']}"
+        )
+        raise SystemExit(1) from None
+    except ValueError as exc:
         parser.exit(1, f"{exc}\n")
 
 
