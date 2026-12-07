@@ -15,22 +15,18 @@ REQUIRED_TOOLS = {"list_tts_providers", "synthesize_thai_dialogue"}
 async def probe(args: argparse.Namespace) -> dict:
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
-    from mcp.client.streamable_http import streamablehttp_client
 
     async with AsyncExitStack() as stack:
-        if args.url:
-            read, write, _ = await stack.enter_async_context(streamablehttp_client(args.url))
-        else:
-            project = args.project_dir.expanduser().resolve()
-            read, write = await stack.enter_async_context(
-                stdio_client(
-                    StdioServerParameters(
-                        command="/bin/sh",
-                        args=[str(project / "scripts/start-mcp.sh")],
-                        cwd=str(project),
-                    )
+        project = args.project_dir.expanduser().resolve()
+        read, write = await stack.enter_async_context(
+            stdio_client(
+                StdioServerParameters(
+                    command="/bin/sh",
+                    args=[str(project / "scripts/start-mcp.sh"), "--transport", "stdio"],
+                    cwd=str(project),
                 )
             )
+        )
         session = await stack.enter_async_context(
             ClientSession(
                 read,
@@ -66,9 +62,7 @@ async def probe(args: argparse.Namespace) -> dict:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="接続と方式一覧だけを検証します（音声生成なし）")
-    target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--url")
-    target.add_argument("--project-dir", type=Path)
+    parser.add_argument("--project-dir", type=Path, required=True)
     args = parser.parse_args()
     try:
 

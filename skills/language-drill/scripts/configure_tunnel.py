@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import ipaddress
 import json
 import shlex
 import shutil
 import stat
 import subprocess
 from pathlib import Path
-from urllib.parse import urlsplit
 
 
 def profile_command(args: argparse.Namespace, executable: str) -> tuple[list[str], Path]:
@@ -43,41 +41,25 @@ def profile_command(args: argparse.Namespace, executable: str) -> tuple[list[str
         "--health-listen-addr",
         "127.0.0.1:0",
     ]
-    if args.transport == "http":
-        if not args.url or args.project_dir:
-            raise ValueError("HTTPには--urlを指定します。--project-dirはstdio専用です。")
-        if args.provider is not None:
-            raise ValueError("HTTPのproviderはMCPの起動側で指定してください。")
-        url = urlsplit(args.url)
-        if url.username or url.password or url.query or url.fragment or not url.hostname:
-            raise ValueError("URLに認証情報・クエリ・フラグメントを含めないでください。")
-        try:
-            local = ipaddress.ip_address(url.hostname).is_loopback
-        except ValueError:
-            local = url.hostname == "localhost"
-        if url.scheme != "https" and not (url.scheme == "http" and local):
-            raise ValueError("HTTP接続先はlocalhostまたはHTTPSにしてください。")
-        command.extend(["--mcp-server-url", args.url])
-    else:
-        if not args.project_dir or args.url:
-            raise ValueError("stdioには--project-dirを指定します。--urlはHTTP専用です。")
-        project = args.project_dir.expanduser().resolve()
-        launcher = project / "scripts/start-mcp.sh"
-        if not launcher.is_file() or not (project / ".venv/bin/thai-dialogue-mcp").is_file():
-            raise ValueError("対象checkoutのランチャーと仮想環境を先に準備してください。")
-        command.extend(
-            [
-                "--mcp-command",
-                shlex.join(
-                    [
-                        "/bin/sh",
-                        str(launcher),
-                        "--provider",
-                        args.provider or "wayu",
-                    ]
-                ),
-            ]
-        )
+    project = args.project_dir.expanduser().resolve()
+    launcher = project / "scripts/start-mcp.sh"
+    if not launcher.is_file() or not (project / ".venv/bin/thai-dialogue-mcp").is_file():
+        raise ValueError("対象checkoutのランチャーと仮想環境を先に準備してください。")
+    command.extend(
+        [
+            "--mcp-command",
+            shlex.join(
+                [
+                    "/bin/sh",
+                    str(launcher),
+                    "--transport",
+                    "stdio",
+                    "--provider",
+                    args.provider or "wayu",
+                ]
+            ),
+        ]
+    )
     return command, profile
 
 
@@ -89,13 +71,11 @@ def main() -> None:
     )
     parser.add_argument("--tunnel-id", required=True)
     parser.add_argument("--key-file", required=True, type=Path)
-    parser.add_argument("--transport", required=True, choices=["stdio", "http"])
-    parser.add_argument("--project-dir", type=Path)
-    parser.add_argument("--url")
+    parser.add_argument("--project-dir", type=Path, required=True)
     parser.add_argument(
         "--provider",
         choices=["wayu", "vachana", "gemini"],
-        help="stdio子プロセスの既定方式（省略時wayu）。HTTPでは指定不可",
+        help="stdio子プロセスの既定方式（省略時wayu）",
     )
     parser.add_argument("--apply", action="store_true")
     args = parser.parse_args()

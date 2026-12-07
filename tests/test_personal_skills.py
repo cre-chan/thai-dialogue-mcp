@@ -4,6 +4,7 @@ import argparse
 import importlib.util
 import re
 import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -99,9 +100,7 @@ def tunnel_args(tmp_path):
         profile_dir=tmp_path / "profiles",
         tunnel_id="tunnel_test0123456789",
         key_file=key,
-        transport="stdio",
         project_dir=project,
-        url=None,
         provider="vachana",
     )
 
@@ -118,6 +117,8 @@ def test_tunnel_uses_key_reference_and_quotes_stdio_paths(tunnel_args):
     assert child == [
         "/bin/sh",
         str(tunnel_args.project_dir / "scripts/start-mcp.sh"),
+        "--transport",
+        "stdio",
         "--provider",
         "vachana",
     ]
@@ -137,23 +138,24 @@ def test_tunnel_rejects_profile_collision_and_world_readable_keys(tunnel_args):
     assert profile.read_text() == "existing configuration"
 
 
-def test_tunnel_http_target_and_credentials_validation(tunnel_args):
-    tunnel_args.transport = "http"
-    tunnel_args.project_dir = None
-    with pytest.raises(ValueError, match="MCPの起動側"):
-        tunnel_args.url = "http://127.0.0.1:3000/mcp"
+def test_tunnel_requires_prepared_project(tunnel_args):
+    (tunnel_args.project_dir / ".venv/bin/thai-dialogue-mcp").unlink()
+    with pytest.raises(ValueError, match="ランチャーと仮想環境"):
         tunnel.profile_command(tunnel_args, "tunnel-client")
-    tunnel_args.provider = None
-    tunnel_args.url = "http://127.0.0.1:3000/mcp"
-    command, _ = tunnel.profile_command(tunnel_args, "tunnel-client")
-    assert command[command.index("--mcp-server-url") + 1] == tunnel_args.url
-    assert "--mcp-command" not in command
-    for invalid in (
-        "http://example.com/mcp",
-        "https://user:secret@example.com/mcp",
-        "https://example.com/mcp?key=secret",
-        "ftp://127.0.0.1/mcp",
-    ):
-        tunnel_args.url = invalid
-        with pytest.raises(ValueError):
-            tunnel.profile_command(tunnel_args, "tunnel-client")
+
+
+@pytest.mark.parametrize(
+    ("script", "option"),
+    [("configure_tunnel", "--url"), ("configure_tunnel", "--transport"), ("check_mcp", "--url")],
+)
+def test_helpers_reject_network_target_options(tunnel_args, monkeypatch, capsys, script, option):
+    module = load_script(script)
+    argv = [script, "--project-dir", str(tunnel_args.project_dir)]
+    if script == "configure_tunnel":
+        argv.extend(["--tunnel-id", tunnel_args.tunnel_id, "--key-file", str(tunnel_args.key_file)])
+    argv.extend([option, "unused"])
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(SystemExit) as exc:
+        module.main()
+    assert exc.value.code == 2
+    assert "unrecognized arguments" in capsys.readouterr().err

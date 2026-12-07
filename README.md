@@ -461,7 +461,6 @@ uv run --all-extras python examples/generate_sample.py --provider gemini
 
 テストは方式選択・話者の声・実測秒数・MCP応答に加え、Geminiの複数チャンク/パート結合、
 PCM/WAV判別、日次上限の永続化、429で再試行しない動作を検証します。
-この作業環境では32件のテストとruff、HTTP MCPでの3方式の検出・既定方式・入力検証が通っています。
 デスクトップ用セットアップは、一時設定先でのMCP接続・再実行・dry-runと、
 Codexによる設定の読み取りを確認済みです。利用者のMacへの保存・アプリでの接続は別途必要です。
 実際のstdio MCP経由で、Wayuは13.80秒、Vachanaは15.17秒の男女2声の会話を生成しました。

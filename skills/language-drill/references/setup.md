@@ -54,7 +54,7 @@ uv run --all-extras python examples/generate_sample.py --provider wayu
 モデル取得済み環境ならオフライン動作も確認できる。WayuはCC-BY-NC-4.0、VachanaのモデルカードはMIT。
 Geminiは明示指定時だけ、無料枠とキーの設定を確認して使う。費用ゼロを保証しない。
 
-## 3-A. Mac内のstdio
+## 3. Mac内のstdio
 
 既存登録を確認してから、未登録なら実行する。
 
@@ -64,19 +64,6 @@ uv --directory "$THAI_MCP_REPO" run --all-extras thai-dialogue-mcp-setup
 
 Codexホストの設定であり、クラウドのdotsには自動適用されない。
 クライアントがMCPを起動するため、別ターミナルで同じstdioプロセスを常駐させる必要はない。
-
-## 3-B. HTTP
-
-希望がHTTPなら次を対象Macで起動する。実行ターミナルを開いたままにする。
-
-```sh
-/bin/sh "$THAI_MCP_REPO/scripts/start-mcp.sh" \
-  --transport streamable-http --host 127.0.0.1 --port 3000
-```
-
-接続先は `http://127.0.0.1:3000/mcp`。同じMacのクライアントなら直接接続できる。
-クラウドからそのMacのlocalhostへ直接接続はできないので、次のTunnelが必要。
-別プロセスが3000を使用している場合は勝手に停止せず、適切な別ポートに揃える。
 
 ## 4. Secure MCP Tunnel（クラウドから利用する場合）
 
@@ -90,15 +77,13 @@ Codexホストの設定であり、クラウドのdotsには自動適用され�
 ```sh
 # THAI_TUNNEL_IDは実際のID、runtime.keyはローカルに保存済みの非公開キー
 "$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/configure_tunnel.py" \
-  --transport http --url http://127.0.0.1:3000/mcp \
+  --project-dir "$THAI_MCP_REPO" --provider wayu \
   --tunnel-id "$THAI_TUNNEL_ID" --key-file "$THAI_SETUP_DIR/secrets/runtime.key" \
   --profile-dir "$THAI_SETUP_DIR/profiles" --name thai-dialogue
 ```
 
-HTTP方式のproviderはMCP起動側で設定する。HTTPのTunnel設定には `--provider` を指定しない。
-stdioを選んだ場合は `--transport http --url ...` を
-`--transport stdio --project-dir "$THAI_MCP_REPO" --provider wayu` に置き換える。
-stdioではTunnel ClientがMCPを起動するのでHTTPサーバーを起動しない。
+Tunnel Clientが指定したMCPをstdioの子プロセスとして起動する。
+別のローカルサーバーを常駐させる必要はない。音声方式は `--provider` で指定する。
 名前の競合時は既存プロファイルを再利用するか、別名を指定し、黙って上書きしない。
 
 ```sh
@@ -118,8 +103,7 @@ CLIの引数は利用バージョンの `help quickstart` / 各コマンドの `
 
 ```sh
 "$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/check_mcp.py" \
-  --url http://127.0.0.1:3000/mcp
-# stdioのテストは --url ... の代わりに --project-dir "$THAI_MCP_REPO"
+  --project-dir "$THAI_MCP_REPO"
 ```
 
 `check_mcp.py` は一時接続して必須2ツールを発見し、`list_tts_providers` を呼んで終了する。

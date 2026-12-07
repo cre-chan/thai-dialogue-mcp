@@ -1,6 +1,6 @@
 ---
 name: language-drill-manage-connection
-description: Thai Dialogue MCPの接続先・HTTP/stdio・キー・モデル・コードの変更、状態検索・診断、起動・停止・切断・削除を扱う。新規導入はsetup、学習問題はpracticeを使う。
+description: Thai Dialogue MCPのstdio接続・キー・モデル・コードの変更、状態検索・診断、起動・停止・切断・削除を扱う。新規導入はsetup、学習問題はpracticeを使う。
 ---
 
 # 接続とライフサイクル管理
@@ -11,7 +11,7 @@ description: Thai Dialogue MCPの接続先・HTTP/stdio・キー・モデル・�
 
 ## 参照・検索・診断
 
-1. 対象ホスト、リポジトリ、接続名、stdio/HTTP、Tunnelの有無を特定する。
+1. 対象ホスト、リポジトリ、接続名、stdioの起動コマンド、Tunnelの有無を特定する。
    同名・複数接続があれば、対象が判別できるまで変更しない。
 2. ローカル操作ができるなら、既存の名前・参照先・CLIのヘルプを確認する。
    `tunnel-client runtimes list` / `runtimes status <alias> --json`、対象プロファイルの
@@ -31,8 +31,8 @@ description: Thai Dialogue MCPの接続先・HTTP/stdio・キー・モデル・�
 - `configure_tunnel.py` は新しいプロファイル名を使って候補を作る。同名プロファイルを上書きしない。
   候補のdoctorを通した後、古いruntimeを停止し、新設定で起動する。同じトンネルのruntimeを並行起動しない。
   失敗したら新runtimeを停止し、旧設定での復旧を試み、復旧結果を報告する。
-- HTTP/stdioを変更する場合は理由・起動管理の違いを説明する。HTTPはMCPとTunnelの2プロセス、
-  stdioはクライアントがMCP子プロセスを管理する。ユーザーの指定を別方式へ勝手に置き換えない。
+- MCPはstdioを使い、クライアントまたはTunnel Clientが子プロセスを管理する。
+  接続先を更新する場合も、同じstdio経路で診断・検証する。
 - キー変更は秘密値をユーザーがローカルに入力し、同じ参照先を更新するか新しいファイル参照へ変更する。
   キー値はコマンド引数・Git・報告へ含めない。再起動後に実ツールで検証する。
 - stdioのCodex設定変更はChatGPTのMCP設定画面を優先できる。ファイルを編集する場合は

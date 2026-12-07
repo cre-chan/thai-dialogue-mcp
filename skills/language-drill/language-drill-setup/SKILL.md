@@ -1,6 +1,6 @@
 ---
 name: language-drill-setup
-description: 個人用Thai Dialogue MCPと言語ドリルを初めて導入し、依存・モデル・stdio/HTTP・Secure MCP Tunnel・ChatGPT登録を準備するときに使う。既存接続の診断・変更・停止はmanage-connectionを使う。
+description: 個人用Thai Dialogue MCPと言語ドリルを初めて導入し、依存・モデル・stdio・Secure MCP Tunnel・ChatGPT登録を準備するときに使う。既存接続の診断・変更・停止はmanage-connectionを使う。
 ---
 
 # 初期セットアップ
@@ -17,9 +17,9 @@ description: 個人用Thai Dialogue MCPと言語ドリルを初めて導入し�
 2. 既存のツール、リポジトリ、uv/Python、モデル、MCP設定、Tunnel Client、プロファイル、
    稼働中の接続を調べる。設定全文・環境変数一覧・キーファイル本文をログへ出さない。
    接続済みなら `list_tts_providers` を呼び、初期作業を繰り返す必要があるか判定する。
-3. 保存先・既存接続の再利用・希望する方式を確認する。ユーザー指定のHTTP/stdioを維持する。
-   未指定なら、Mac上のローカル利用はstdio、クラウドからの利用はTunnelを候補にして選択を確認する。
-   Tunnelの内側もstdio/HTTPのどちらかを明示する。
+3. 保存先と既存接続の再利用を確認する。MCPはstdioで起動する。
+   Mac内ではクライアントが直接起動し、クラウドからはTunnel Clientがstdioの子プロセスとして起動する。
+   この接続経路を導入・診断・音声生成まで一貫して使う。
 
 ## 実行
 
@@ -30,7 +30,7 @@ description: 個人用Thai Dialogue MCPと言語ドリルを初めて導入し�
 3. モデルは希望方式だけ準備する。キャッシュの存在を推論成功と扱わず、既に検証済みなら取得を省く。
    同梱のMCPプローブで接続を、サンプル生成で実音声を別々に検証する。
 4. ローカルstdioは既存の `thai-dialogue-mcp-setup` を使える。競合時は上書きせず、管理SKILLへ進む。
-   HTTPはlocalhostにバインドし、起動コマンドと停止方法を記録する。公開ポートへ黙って変更しない。
+   起動コマンドと停止方法を記録する。
 5. Tunnelは既存ID・Platform組織・ChatGPTワークスペースの関連付けを確認して再利用する。
    新規作成が依頼の範囲なら作成できるが、既存トンネルを無条件に削除・再作成しない。
    管理用権限と、維持用のTunnels Read/Useを分ける。

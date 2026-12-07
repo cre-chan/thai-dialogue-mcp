@@ -6,7 +6,7 @@ MCP本体はこのリポジトリの `src/`、SKILLの原本と補助ファイ�
 | SKILL | 用途 |
 |---|---|
 | `language-drill-practice` | 約10〜30秒のタイ語会話、聞き取り・穴埋め、解答へのフィードバック |
-| `language-drill-setup` | コード・依存・モデル、stdio/HTTP、Tunnel、ChatGPT登録の初期導入 |
+| `language-drill-setup` | コード・依存・モデル、stdio、Tunnel、ChatGPT登録の初期導入 |
 | `language-drill-manage-connection` | 状態確認、接続先・方式・キー変更、更新、停止・削除 |
 
 ## Macへ導入する
@@ -53,7 +53,7 @@ uv run --all-extras python skills/language-drill/scripts/install_skills.py --app
 
 > language-drill-manage-connectionで、Thai Dialogue MCPの状態を確認して。音声生成や設定変更はしないで。
 
-> language-drill-setupで、このMacの既存トンネルを再利用して、HTTP方式でセットアップして。
+> language-drill-setupで、このMacの既存トンネルを再利用して、stdioでセットアップして。
 
 既存MCPを使う場合は、そのチャットで対象のThai Dialogue MCPを選択してください。
 **MacへのSKILL導入だけでは、クラウドのdotsへSKILLは反映されません。**
@@ -64,7 +64,7 @@ SKILLを導入したホストのChatGPT/Codexで利用し、クラウド側で�
 
 自動テストは他のSKILLの保全、同梱資源の参照、再実行、競合、更新バックアップ、
 Tunnelコマンドのパス引用・秘密参照・方式の区別を確認します。
-ローカルstdio/HTTPのMCPプローブは音声を生成しません。
+ローカルstdioのMCPプローブは音声を生成しません。
 Macネイティブ、実際のPlatform/Tunnel、ChatGPT/dotsのSKILL読み込み・音声表示、
 SKILLの自動選択・出題品質・対話の進行は実クライアントでの確認が必要です。
 実施結果はPRの検証欄で区別します。
