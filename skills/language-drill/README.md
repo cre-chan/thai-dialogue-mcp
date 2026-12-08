@@ -4,13 +4,14 @@
 
 ## SKILLを入れる
 
-1. [言語ドリルSKILLのZIP](download/language-drill-skills.zip?raw=1)をダウンロードし、展開します。
-2. `Install.applescript` をダブルクリックし、スクリプトエディタの実行（▶）を押します。
-3. 展開した `language-drill-skills` フォルダを選び、「インストール／更新」を押します。
-4. ChatGPT/CodexのSKILL一覧で `language-drill-setup` を選びます。表示されなければアプリを再起動します。
+1. [言語ドリルSKILLのZIP](download/language-drill-skills.zip?raw=1)をダウンロードします。
+2. Macを操作できるChatGPT/CodexのチャットにZIPを添付し、
+   「このZIPの3つのSKILLを `~/.agents/skills/` に導入して」と依頼します。
+   Macへの必要なファイル操作・コマンド実行のアクセスを許可してください。
+3. SKILL一覧で `language-drill-setup` を選びます。表示されなければアプリを再起動します。
 
 ターミナルへのコマンド入力や、音声モデルの事前インストールは不要です。
-同名のSKILLは更新し、バックアップは作成しません。他のSKILLやMCPの設定は変更しません。
+導入時はZIP内の3つのSKILLだけを対象にし、他のSKILLやMCPの設定は変更しないようAIに伝えてください。
 
 ## AIにセットアップを任せる
 
@@ -48,8 +49,8 @@ AIに次のように依頼してください。
 
 ## 更新・削除
 
-更新は新しいZIPを取得し、同じ `Install.applescript` を実行します。MCP設定やキーはそのままで、
-3つのSKILLを置き換えます。旧SKILLのバックアップは作りません。
+更新は新しいZIPをAIへ添付し「このZIPで3つのSKILLを更新して。バックアップは不要」と依頼します。
+MCP設定やキーは変更せず、対象の3つのSKILLだけを置き換えます。
 
 削除はFinderの「移動 → フォルダへ移動」で `~/.agents/skills/` を開き、次の3フォルダだけを
 ゴミ箱へ移します。ChatGPT/CodexでSKILLを再読み込みしてください。

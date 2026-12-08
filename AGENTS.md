@@ -7,7 +7,7 @@
 - 個人用SKILLの導入・診断・TunnelのMCP子プロセスはstdio専用。
   HTTP接続の入口やURL引数を補助ツールへ追加しない。
 - 既定のプレビューでは書き込み・MCP依存の同期・モデル取得をしない。
-  SKILLの入口には標準ライブラリだけで動くPythonか同梱のMac用GUI手順を使う。
+  SKILLはZIPで配布し、専用インストーラを追加しない。
 - 更新・削除で永続的なバックアップを作らない。キーの値を複製しない。
   実行中の置換に用いる一時ファイルは成功・失敗ともに片付ける。
 - 設定変更後は対象接続と同じprovider・起動引数で診断する。
@@ -22,12 +22,7 @@
 ## 作業と検証
 
 リポジトリの原本は `skills/language-drill/`。Macの保存先は `~/.agents/skills/`。
-開発用にSKILLだけを試す場合:
-
-```sh
-python3 skills/language-drill/scripts/install_skills.py --skills-dir /tmp/language-drill-test
-python3 skills/language-drill/scripts/install_skills.py --skills-dir /tmp/language-drill-test --apply
-```
+開発用にSKILLだけを試す場合は、配布ZIPを一時ディレクトリへ展開する。
 
 コードの取得・更新時はorigin、作業ツリー、使用コミットを確認する。変更中のcheckoutへreset/cleanしない。
 レビュー済みコミットを選ぶ作業は開発側で行い、利用者の更新条件にしない。
@@ -40,10 +35,10 @@ git diff --check
 ```
 
 配布ZIPは `skills/language-drill/download/language-drill-skills.zip`。
-SKILL、参照資料、補助スクリプト、Install.applescriptを変更したら再生成し、
+SKILL、参照資料、補助スクリプトを変更したら再生成し、
 同じ入力から同じZIPができることと、展開後の参照がSKILL内で解決することをテストする。
 音声の任意依存なしの環境では、基本依存・開発依存でSKILL関連を検証できる。
 実モデルやGoogle SDKの未導入でスキップされたテストは、成功数に含めない。
 
-MacのScript EditorでのGUI導入、ローカルアクセスの許可画面、実Tunnel、ChatGPT/dotsでの
+Macのローカルアクセスの許可画面、実Tunnel、ChatGPT/dotsでの
 SKILL選択・音声表示は別途実機で検証する。実施済みと未確認をPR本文に明記する。

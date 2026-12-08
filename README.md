@@ -11,14 +11,13 @@
 
 ## AIにセットアップを任せる
 
-1. [言語ドリルSKILLのZIP](skills/language-drill/download/language-drill-skills.zip?raw=1)をダウンロードして展開します。
-2. `Install.applescript` をダブルクリックし、スクリプトエディタの実行（▶）を押します。
-   展開した `language-drill-skills` フォルダを選び、「インストール／更新」を押します。
-3. このMacで実行するChatGPT/Codexのチャットを開き、SKILL一覧で `language-drill-setup` を選びます。
-   一覧に出なければアプリを再起動してください。
-4. AIにこのMacのファイル操作とコマンド実行に必要なアクセスを許可します。
+1. [言語ドリルSKILLのZIP](skills/language-drill/download/language-drill-skills.zip?raw=1)をダウンロードします。
+2. Macを操作できるChatGPT/CodexのチャットにZIPを添付し、
+   「このZIPの3つのSKILLを `~/.agents/skills/` に導入して」と依頼します。
+   AIにこのMacのファイル操作とコマンド実行に必要なアクセスを許可してください。
    dotsからMacを使う場合は、プロフィールのComputersでこのMacへのアクセスを許可します。
-5. 次のように依頼します。
+3. SKILL一覧で `language-drill-setup` を選び、次のように依頼します。
+   一覧に出なければアプリを再起動してください。
 
 > このMacでタイ語の会話音声を作れるようにセットアップしてください。無料・ローカル実行を優先します。
 
@@ -56,7 +55,7 @@ Macで入れたSKILLはそのMacのAIで使います。MCPへの接続だけでM
 
 ## 更新・停止・削除
 
-SKILLの更新は、新しいZIPを取得して同じインストール操作を行います。
+SKILLの更新は、新しいZIPをAIへ添付し「このZIPで3つのSKILLを更新して」と依頼します。
 同名の3つのSKILLを更新し、バックアップは作りません。MCP設定やキーは変更しません。
 
 接続の状態確認・停止・キー更新・完全撤去は `language-drill-manage-connection` に依頼します。

@@ -2,35 +2,47 @@
 
 from __future__ import annotations
 
-import importlib.util
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "skills/language-drill"
 OUTPUT = BUNDLE / "download/language-drill-skills.zip"
+RESOURCES = {
+    "language-drill-practice": ["drill.md"],
+    "language-drill-setup": ["setup.md", "operations.md"],
+    "language-drill-manage-connection": ["setup.md", "operations.md"],
+}
+
+
+def build_skills(source: Path) -> dict[str, dict[str, bytes]]:
+    """Bundle shared resources inside each skill so it can be loaded independently."""
+    skills = {}
+    for name, references in RESOURCES.items():
+        paths = {"SKILL.md": source / name / "SKILL.md"}
+        paths.update({f"references/{ref}": source / "references" / ref for ref in references})
+        if name != "language-drill-practice":
+            for script in (
+                "check_mcp.py",
+                "configure_tunnel.py",
+                "safe_diagnostics.py",
+                "prepare_key_file.py",
+            ):
+                paths[f"scripts/{script}"] = source / "scripts" / script
+        for path in paths.values():
+            if path.is_symlink() or not path.resolve().is_relative_to(source.resolve()):
+                raise ValueError("SKILL外の参照・シンボリックリンクはコピーしません。")
+        files = {relative: path.read_bytes() for relative, path in paths.items()}
+        files["SKILL.md"] = files["SKILL.md"].replace(b"(../references/", b"(references/")
+        skills[name] = files
+    return skills
 
 
 def build(output: Path = OUTPUT) -> Path:
-    spec = importlib.util.spec_from_file_location(
-        "install_skills", BUNDLE / "scripts/install_skills.py"
-    )
-    installer = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(installer)
     files = {}
-    for name, resources in installer.build_skills(BUNDLE).items():
+    for name, resources in build_skills(BUNDLE).items():
         for relative, content in resources.items():
             files[f"language-drill-skills/{name}/{relative}"] = content
-    files["language-drill-skills/Install.applescript"] = (
-        BUNDLE / "Install.applescript"
-    ).read_bytes()
-    files["language-drill-skills/はじめに.txt"] = (
-        "Install.applescriptをダブルクリックし、スクリプトエディタの実行（▶）を押してください。\n"
-        "展開したlanguage-drill-skillsフォルダを選び、インストール／更新を押します。\n"
-        "ChatGPT/Codexでlanguage-drill-setupを選び、このMacでセットアップして、と依頼します。\n"
-        "同名SKILLは更新します。バックアップは作りません。キーやMCP設定は変更しません。\n"
-        "削除は ~/.agents/skills/ のlanguage-drill-で始まる3フォルダだけをゴミ箱へ移してください。\n"
-    ).encode()
     output.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(output, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for name, content in sorted(files.items()):

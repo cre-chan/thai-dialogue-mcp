@@ -1,4 +1,4 @@
-"""Protect existing personal skills and secret references in the standalone helpers."""
+"""Check the skill ZIP and secret references in the standalone helpers."""
 
 import argparse
 import asyncio
@@ -24,68 +24,7 @@ def load_script(name):
     return module
 
 
-installer = load_script("install_skills")
 tunnel = load_script("configure_tunnel")
-
-
-def test_install_preview_preserves_other_skills_and_is_idempotent(tmp_path):
-    destination = tmp_path / "skills"
-    assert installer.install(destination, BUNDLE)["status"] == "planned"
-    assert not destination.exists()
-    other = destination / "another-skill/SKILL.md"
-    other.parent.mkdir(parents=True)
-    other.write_text("keep this skill")
-    result = installer.install(destination, BUNDLE, apply=True)
-    assert result["status"] == "installed"
-    assert len(result["changed"]) == 3
-    assert other.read_text() == "keep this skill"
-    assert installer.install(destination, BUNDLE, apply=True)["status"] == "unchanged"
-    assert not (tmp_path / "skill-backups").exists()
-
-
-def test_update_does_not_leave_saved_old_skill_copies(tmp_path):
-    destination = tmp_path / "skills"
-    installer.install(destination, BUNDLE, apply=True)
-    name = "language-drill-practice"
-    document = destination / name / "SKILL.md"
-    document.write_text("my local edits")
-    with pytest.raises(ValueError, match="--update"):
-        installer.install(destination, BUNDLE, apply=True)
-    assert document.read_text() == "my local edits"
-    result = installer.install(destination, BUNDLE, apply=True, update=True)
-    assert result["changed"] == [name]
-    assert document.read_text() != "my local edits"
-    assert len(list(destination.glob("*/SKILL.md"))) == 3
-    assert list(tmp_path.iterdir()) == [destination]
-
-
-def test_installed_skills_have_self_contained_references_and_scripts(tmp_path):
-    installer.install(tmp_path, BUNDLE, apply=True)
-    for name in installer.RESOURCES:
-        skill = tmp_path / name
-        text = (skill / "SKILL.md").read_text()
-        assert f"name: {name}\n" in text
-        for doc in skill.rglob("*.md"):
-            for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", doc.read_text()):
-                if "://" not in link:
-                    target = (doc.parent / link).resolve()
-                    assert target.is_relative_to(skill.resolve())
-                    assert target.is_file()
-        if name != "language-drill-practice":
-            assert (skill / "scripts/check_mcp.py").is_file()
-            assert (skill / "scripts/configure_tunnel.py").is_file()
-
-
-def test_existing_symlink_skill_is_not_overwritten(tmp_path):
-    destination = tmp_path / "skills"
-    destination.mkdir()
-    elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
-    (destination / "language-drill-setup").symlink_to(elsewhere, target_is_directory=True)
-    with pytest.raises(ValueError, match="シンボリックリンク"):
-        installer.install(destination, BUNDLE, apply=True, update=True)
-    assert list(elsewhere.iterdir()) == []
-    assert not (destination / "language-drill-practice").exists()
 
 
 @pytest.fixture
@@ -324,24 +263,6 @@ mcp.run(transport=args.transport)
     assert result["audio_generation"] == "not_tested"
 
 
-def test_skill_preview_does_not_sync_mcp_dependencies(tmp_path):
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(BUNDLE / "scripts/install_skills.py"),
-            "--skills-dir",
-            str(tmp_path / "skills"),
-            "--json",
-        ],
-        cwd=tmp_path,
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    assert json.loads(result.stdout)["status"] == "planned"
-    assert list(tmp_path.iterdir()) == []
-
-
 def test_private_key_input_is_prepared_and_checked_without_reading(tmp_path, monkeypatch):
     module = load_script("prepare_key_file")
     path = tmp_path / "secrets/runtime.key"
@@ -385,13 +306,18 @@ def test_distributed_zip_matches_sources_and_has_only_self_contained_skills(tmp_
             name.startswith("language-drill-skills/") and ".." not in Path(name).parts
             for name in archive.namelist()
         )
-        assert "language-drill-skills/Install.applescript" in archive.namelist()
+        assert {Path(name).parts[1] for name in archive.namelist()} == set(builder.RESOURCES)
         archive.extractall(tmp_path / "extracted")
     root = tmp_path / "extracted/language-drill-skills"
-    for name in installer.RESOURCES:
-        assert (root / name / "SKILL.md").is_file()
-    for doc in root.rglob("*.md"):
-        for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", doc.read_text()):
-            if "://" not in link:
-                assert (doc.parent / link).resolve().is_relative_to(root.resolve())
-                assert (doc.parent / link).is_file()
+    for name in builder.RESOURCES:
+        skill = root / name
+        assert f"name: {name}\n" in (skill / "SKILL.md").read_text()
+        for doc in skill.rglob("*.md"):
+            for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", doc.read_text()):
+                if "://" not in link:
+                    target = (doc.parent / link).resolve()
+                    assert target.is_relative_to(skill.resolve())
+                    assert target.is_file()
+        if name != "language-drill-practice":
+            assert (skill / "scripts/check_mcp.py").is_file()
+            assert (skill / "scripts/configure_tunnel.py").is_file()
