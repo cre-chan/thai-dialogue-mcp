@@ -11,15 +11,15 @@
 
 ## AIにセットアップを任せる
 
-1. [言語ドリルSKILLのZIP](skills/language-drill/download/language-drill-skills.zip?raw=1)をダウンロードします。
-2. Macを操作できるChatGPT/CodexのチャットにZIPを添付し、
-   「このZIPの3つのSKILLを `~/.agents/skills/` に導入して」と依頼します。
-   AIにこのMacのファイル操作とコマンド実行に必要なアクセスを許可してください。
-   dotsからMacを使う場合は、プロフィールのComputersでこのMacへのアクセスを許可します。
-3. SKILL一覧で `language-drill-setup` を選び、次のように依頼します。
-   一覧に出なければアプリを再起動してください。
+1. このMacでファイル操作・コマンド実行ができるChatGPT/Codexのチャットを開きます。
+2. [言語ドリルSKILLのZIP](skills/language-drill/download/language-drill-skills.zip?raw=1)のリンク先URLと、次の依頼文を送ります。
 
-> このMacでタイ語の会話音声を作れるようにセットアップしてください。無料・ローカル実行を優先します。
+> このURLからSKILLのZIPを取得し、3つのSKILLをこのMacの `~/.agents/skills/` に導入してください。他のSKILLは変更せず、バックアップは不要です。必要な権限が不足している場合は、対象操作の権限をリクエストしてください。その後、同梱の `language-drill-setup` と参照資料を読み、既存環境を再利用してWayuのセットアップ・接続確認・約20秒の音声生成まで進めてください。無料・ローカル実行を優先し、必要な本人操作だけ案内してください。
+
+AIから対象操作の権限要求が出たら、内容を確認して承認してください。
+Macで実行する機能がないチャットでは、権限要求だけでMacを操作できるようにはなりません。
+dotsからMacを使う場合は、プロフィールのComputersでこのMacへのアクセスを許可します。
+SKILLやMCPの読み込みに再起動が必要な場合は、AIの案内に従ってください。
 
 AIが既存のコード・モデル・接続を確認し、不足するものを導入して接続をテストします。
 ターミナルへのコマンド入力は必要ありません。キーの入力・ログイン・画面での認証は本人が行います。
@@ -55,7 +55,7 @@ Macで入れたSKILLはそのMacのAIで使います。MCPへの接続だけでM
 
 ## 更新・停止・削除
 
-SKILLの更新は、新しいZIPをAIへ添付し「このZIPで3つのSKILLを更新して」と依頼します。
+SKILLの更新は、新しいZIPのURLをAIへ渡し「このURLのZIPで3つのSKILLを更新して。必要な権限はリクエストして」と依頼します。
 同名の3つのSKILLを更新し、バックアップは作りません。MCP設定やキーは変更しません。
 
 接続の状態確認・停止・キー更新・完全撤去は `language-drill-manage-connection` に依頼します。
