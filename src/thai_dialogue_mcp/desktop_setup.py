@@ -10,9 +10,7 @@ import shutil
 import stat
 import tempfile
 import tomllib
-from datetime import UTC, datetime
 from pathlib import Path
-from uuid import uuid4
 
 SERVER_NAME = "thai-dialogue"
 
@@ -76,20 +74,13 @@ def prepare_config(original: bytes, settings: dict) -> bytes:
 
 
 def save_config(path: Path, original: bytes, updated: bytes) -> Path | None:
-    """Back up the old private configuration, then atomically replace only this file."""
+    """Atomically replace this file without leaving another copy of private settings."""
     if original == updated:
         return None
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     if (path.read_bytes() if path.exists() else b"") != original:
         raise ValueError("実行中に設定ファイルが変更されました。もう一度実行してください。")
-    backup = None
     permissions = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
-    if path.exists():
-        stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        backup = path.with_name(f"{path.name}.backup-{stamp}-{uuid4().hex[:8]}")
-        descriptor = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        with os.fdopen(descriptor, "wb") as stream:
-            stream.write(original)
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(
@@ -104,7 +95,7 @@ def save_config(path: Path, original: bytes, updated: bytes) -> Path | None:
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
-    return backup
+    return None
 
 
 async def check_server(settings: dict) -> None:
@@ -165,14 +156,12 @@ def main() -> None:
         return
     print("MCPを一時起動して接続とツール一覧を確認します（音声生成は行いません）。", flush=True)
     asyncio.run(check_server(settings))
-    backup = save_config(config, original, updated)
+    save_config(config, original, updated)
     print(
         f"ローカルMCP設定を保存しました: {config}"
         if original != updated
         else "同じ設定が登録済みです。"
     )
-    if backup is not None:
-        print(f"既存設定のバックアップ: {backup}")
     print("ChatGPTの設定 → MCP serversでthai-dialogueをRestartし、/mcpで接続を確認してください。")
     print("dotsでMacを使う場合は、dotsプロフィールのComputersでこのMacの接続も確認してください。")
 
