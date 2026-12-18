@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>タイ語の聞き取り</title>
+<style>
+  :root { color-scheme: light dark; font: 15px system-ui, sans-serif; --accent: #087668 }
+  @media (prefers-color-scheme: dark) { :root { --accent: #62d7bd } }
+  body { margin: 0; padding: 16px; color: CanvasText; background: Canvas }
+  header, section { display: flex; align-items: center; gap: 12px }
+  header { justify-content: space-between; margin-bottom: 14px }
+  small, output { font-size: 12px; opacity: .8 }
+  button { background: var(--accent); color: Canvas; border: 0; border-radius: 24px;
+           min-height: 44px; padding: 0 16px; font: inherit; font-weight: 600; cursor: pointer }
+  button:disabled { opacity: .5; cursor: default }
+  input { flex: 1; min-width: 0; margin: 0; height: 36px; accent-color: var(--accent) }
+  output { font-variant-numeric: tabular-nums; white-space: nowrap }
+  [role=status] { font-size: 13px; margin: 8px 0 0 }
+  [role=status]:empty { display: none }
+</style>
+<header><strong>タイ語の聞き取り</strong><small>AI生成音声</small></header>
+<section aria-label="会話の再生">
+  <button disabled>再生</button>
+  <input type="range" min="0" max="1" value="0" step="0.1" disabled aria-label="再生位置">
+  <output aria-live="off">0:00 / –:––</output>
+</section>
+<p role="status">音声を待っています…</p>
+<script>
+  const button = document.querySelector("button");
+  const seek = document.querySelector("input");
+  const counter = document.querySelector("output");
+  const statusLine = document.querySelector("[role=status]");
+  let context, buffer, source, start, frame, currentData;
+  const clock = t => "0:" + String(Math.floor(t)).padStart(2, "0");
+  function show(seconds) {
+    seek.value = seconds;
+    counter.textContent = clock(seconds) + " / " + clock(buffer.duration);
+    seek.setAttribute("aria-valuetext", seconds.toFixed(1) + "秒");
+  }
+  function pause() {
+    cancelAnimationFrame(frame);
+    if (source) {
+      source.onended = null;
+      source.stop();
+      source.disconnect();
+      source = null;
+    }
+    button.textContent = "再生";
+  }
+  function startAt(offset) {
+    pause();
+    if (offset >= buffer.duration) offset = 0;
+    source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.onended = () => { pause(); show(0); };
+    start = context.currentTime - offset;
+    source.start(0, offset);
+    button.textContent = "一時停止";
+    function tick() {
+      show(Math.min(buffer.duration, context.currentTime - start));
+      frame = requestAnimationFrame(tick);
+    }
+    tick();
+  }
+  button.onclick = async () => {
+    if (source) return pause();
+    try {
+      await context.resume();
+      startAt(Number(seek.value));
+      statusLine.textContent = "";
+    } catch {
+      pause();
+      statusLine.textContent = "再生できません。ブラウザーの音声設定をご確認ください。";
+    }
+  };
+  seek.oninput = () => {
+    const offset = Number(seek.value);
+    if (source) startAt(offset);
+    else show(offset);
+  };
+
+  // Decode in memory. No URL, network fetch, storage or autoplay.
+  async function receive(result) {
+    const data = result?._meta?.audioBase64 ??
+      result?.content?.find?.(item => item.type === "audio" && item.mimeType === "audio/wav")?.data;
+    if (!data || result.isError) {
+      if (!currentData) statusLine.textContent = result?.isError ?
+        "音声を生成できませんでした。" : "音声を受け取れませんでした。チャットの音声表示をご確認ください。";
+      return;
+    }
+    if (data === currentData) return;
+    currentData = data;
+    pause();
+    button.disabled = seek.disabled = true;
+    try {
+      context ??= new AudioContext();
+      const bytes = Uint8Array.from(atob(data), c => c.charCodeAt(0));
+      const decoded = await context.decodeAudioData(bytes.buffer);
+      if (currentData !== data) return;
+      buffer = decoded;
+      seek.max = buffer.duration;
+      show(0);
+      statusLine.textContent = "";
+      button.disabled = seek.disabled = false;
+    } catch {
+      if (currentData === data) statusLine.textContent = "この画面では音声を読み込めませんでした。";
+    }
+  }
+
+  // MCP Apps bridge. The host may send tool-input; deliberately ignore it.
+  function send(message) { parent.postMessage({jsonrpc: "2.0", ...message}, "*"); }
+  window.addEventListener("message", event => {
+    if (event.source !== parent || event.data?.jsonrpc !== "2.0") return;
+    const message = event.data;
+    if (message.id === 1 && message.result) {
+      send({method: "ui/notifications/initialized", params: {}});
+    } else if (message.method === "ui/notifications/tool-result") {
+      receive(message.params);
+    }
+  });
+  send({id: 1, method: "ui/initialize", params: {
+    protocolVersion: "2026-01-26",
+    appInfo: {name: "thai-dialogue-player", version: "1.0.0"},
+    appCapabilities: {availableDisplayModes: ["inline"]}
+  }});
+
+  // ChatGPT compatibility bridge, including restored conversations.
+  function fromChatGPT(meta) {
+    if (meta) receive(meta.mcp_tool_result ?? meta.call_tool_result ?? {_meta: meta});
+  }
+  window.addEventListener("openai:set_globals", event =>
+    fromChatGPT(event.detail?.globals?.toolResponseMetadata));
+  fromChatGPT(window.openai?.toolResponseMetadata);
+  window.addEventListener("pagehide", () => { pause(); context?.close(); });
+</script>
+</html>

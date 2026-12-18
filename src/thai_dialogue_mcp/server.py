@@ -5,13 +5,15 @@ import asyncio
 import base64
 import json
 import os
+from importlib.resources import files
 from pathlib import Path
 from typing import Annotated
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import AudioContent, CallToolResult, TextContent, ToolAnnotations
-from pydantic import Field
+from pydantic import Field, StrictBool, ValidationError
 
 from .audio import DialogueRequest, Turn
 from .catalog import CATALOG, Provider
@@ -23,7 +25,11 @@ Write 4-8 short, natural alternating A/B turns in Thai, with optional Japanese t
 Aim for 20 seconds unless the user specifies a length. Pass target_seconds (10-30).
 The tool measures actual speech: on duration_out_of_range, rewrite the script using
 suggested_text_ratio and retry at most twice. Never claim success when isError is true.
-Return the Thai transcript, Japanese translations, measured duration and audio to the user.
+Present the AI-generated audio and measured duration. For listening exercises, ask questions
+without revealing the script, translation or answers until the learner responds. Use your
+original script for feedback. Never paste audio data or tool inputs into the conversation.
+Generation does not confirm playback. If the card or native audio is missing, say playback
+is unconfirmed and offer a compatible ChatGPT client or a text exercise with permission.
 Call list_tts_providers to discover three options: wayu (12 local voices), vachana
 (4 local voices), gemini (Google API, requires a Free-tier project key).
 Use the user's chosen provider; otherwise use the server default (wayu by default).
@@ -31,7 +37,7 @@ No reference audio is needed. Each speaker has its own configurable preset voice
 Gemini sends Thai utterances to Google. Never switch a local request to Gemini yourself.
 Use gemini-3.8-flash-tts for Thai; Flash-Lite TTS does not list Thai as supported.
 On quota/access errors, report the error; do not retry or switch providers automatically.
-AudioContent playback depends on the client. audio_path is on the SERVER filesystem;
+Only save files when explicitly requested. audio_path is on the SERVER filesystem;
 do not present that path as a downloadable URL to a remote ChatGPT user.
 """
 
@@ -40,6 +46,23 @@ def text_result(data: dict, *, error: bool = False) -> CallToolResult:
     return CallToolResult(
         isError=error, content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))]
     )
+
+
+PLAYER_URI = "ui://thai-dialogue/player-v1.html"
+
+
+class DialogueServer(FastMCP):
+    async def call_tool(self, name, arguments):
+        # FastMCP can include the entire input script in a validation error.
+        try:
+            return await super().call_tool(name, arguments)
+        except ToolError as exc:
+            if not isinstance(exc.__cause__, ValidationError):
+                raise
+            errors = exc.__cause__.errors(include_input=False, include_context=False)
+            return text_result(
+                {"error": "invalid_request", "fields": [e["loc"] for e in errors]}, error=True
+            )
 
 
 def create_server(
@@ -51,7 +74,7 @@ def create_server(
     host: str = "127.0.0.1",
     port: int = 3000,
 ) -> FastMCP:
-    mcp = FastMCP(
+    mcp = DialogueServer(
         "Thai Dialogue Audio",
         instructions=INSTRUCTIONS,
         host=host,
@@ -63,6 +86,15 @@ def create_server(
     engine = renderer or ProviderPool(destination, offline=offline)
     # One running generation; additional calls wait without blocking the event loop.
     generation_lock = asyncio.Lock()
+
+    @mcp.resource(
+        PLAYER_URI,
+        mime_type="text/html;profile=mcp-app",
+        meta={"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
+    )
+    def audio_player() -> str:
+        """Inline Thai listening player with no external assets."""
+        return files("thai_dialogue_mcp").joinpath("player.html").read_text(encoding="utf-8")
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def list_tts_providers() -> dict:
@@ -91,6 +123,7 @@ def create_server(
         }
 
     @mcp.tool(
+        meta={"ui": {"resourceUri": PLAYER_URI}, "openai/outputTemplate": PLAYER_URI},
         annotations=ToolAnnotations(
             readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
         )
@@ -106,6 +139,9 @@ def create_server(
         voice_b: Annotated[
             str | None, Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]+$")
         ] = None,
+        save_files: Annotated[
+            StrictBool, Field(description="Save WAV and transcript JSON only on explicit request.")
+        ] = False,
     ) -> CallToolResult:
         """Synthesize a Thai A/B script into a 10-30 second WAV with two preset voices.
 
@@ -115,7 +151,9 @@ def create_server(
         target_seconds is advisory; successful
         outputs always have an actual duration in [10, 30]. If too short/long,
         revise the script according to the error's suggested_text_ratio and retry.
-        Returns inline WAV audio, a server-local WAV path and timestamped transcript.
+        Returns in-memory audio for the player and audio-capable clients. Playback is unconfirmed.
+        Keep the original script for grading. Do not reveal it before the learner answers.
+        Leave save_files false unless the user asks to save both WAV and transcript JSON.
         First use downloads the model; pre-download before connecting a remote agent.
         """
         request = DialogueRequest(
@@ -176,22 +214,36 @@ def create_server(
                 "model_license": CATALOG[request.provider]["license"],
                 "api_requests": len(turns) if request.provider == "gemini" else 0,
                 "ai_generated": True,
-                "audio_path": str(destination / f"{identifier}.wav"),
-                "turns": result.timeline,
+                "playback": "unconfirmed",
+                "saved": False,
             }
-            destination.mkdir(parents=True, exist_ok=True)
-            (destination / f"{identifier}.wav").write_bytes(result.wav)
-            (destination / f"{identifier}.json").write_text(
-                json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8"
-            )
+            if save_files:
+                wav_path = destination / f"{identifier}.wav"
+                json_path = wav_path.with_suffix(".json")
+                saved = {**metadata, "saved": True, "audio_path": str(wav_path)}
+                try:
+                    destination.mkdir(parents=True, exist_ok=True)
+                    wav_path.write_bytes(result.wav)
+                    json_path.write_text(
+                        json.dumps({**saved, "turns": result.timeline}, ensure_ascii=False, indent=2),
+                        encoding="utf-8",
+                    )
+                except OSError:
+                    # The audio is still usable. Do not trigger a second paid synthesis.
+                    metadata["save_error"] = "write_failed"
+                    for path in (wav_path, json_path):
+                        try:
+                            path.unlink(missing_ok=True)
+                        except OSError:
+                            metadata["save_error"] = "cleanup_failed"
+                else:
+                    metadata = saved
+
             response = text_result(metadata)
-            response.content.append(
-                AudioContent(
-                    type="audio",
-                    mimeType="audio/wav",
-                    data=base64.b64encode(result.wav).decode("ascii"),
-                )
-            )
+            encoded = base64.b64encode(result.wav).decode("ascii")
+            # UI-only metadata survives hosts that omit AudioContent from the conversation.
+            response.meta = {"audioBase64": encoded}
+            response.content.append(AudioContent(type="audio", mimeType="audio/wav", data=encoded))
             return response
 
     return mcp
