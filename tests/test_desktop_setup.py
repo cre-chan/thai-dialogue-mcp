@@ -28,19 +28,16 @@ def test_repeated_install_is_unchanged_and_conflicts_are_not_overwritten(tmp_pat
         prepare_config(first, build_settings(tmp_path, "/usr/bin/uv", "vachana"))
 
 
-def test_existing_config_is_backed_up_byte_for_byte(tmp_path):
+def test_config_replacement_does_not_leave_private_old_copies(tmp_path):
     config = tmp_path / "config.toml"
     original = b'# private existing config\nmodel = "example"\n'
     config.write_bytes(original)
     settings = build_settings(tmp_path, "/usr/bin/uv", "wayu")
     updated = prepare_config(original, settings)
-    backup = save_config(config, original, updated)
-    assert backup is not None
-    assert backup.read_bytes() == original
-    assert backup.stat().st_mode & 0o777 == 0o600
+    assert save_config(config, original, updated) is None
     assert config.read_bytes() == updated
     assert save_config(config, updated, updated) is None
-    assert len(list(tmp_path.glob("config.toml.backup-*"))) == 1
+    assert list(tmp_path.iterdir()) == [config]
 
 
 def test_rejects_invalid_or_concurrently_changed_config(tmp_path):
