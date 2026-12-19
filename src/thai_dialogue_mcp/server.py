@@ -30,8 +30,9 @@ suggested_text_ratio and retry at most twice. Never claim success when isError i
 Present the AI-generated audio and measured duration. For listening exercises, ask questions
 without revealing the script, translation or answers until the learner responds. Use your
 original script for feedback. Never paste audio data or tool inputs into the conversation.
-Generation does not confirm playback. If the card or native audio is missing, say playback
-is unconfirmed and offer a compatible ChatGPT client or a text exercise with permission.
+The server returns before the listener presses Play. Use the client's or listener's
+feedback to confirm playback of this clip. If no player appears, report that separately
+and offer a compatible ChatGPT client or a text exercise with permission.
 Call list_tts_providers to discover three options: wayu (12 local voices), vachana
 (4 local voices), gemini (Google API, requires a Free-tier project key).
 Use the user's chosen provider; otherwise use the server default (wayu by default).
@@ -58,9 +59,10 @@ PREVIOUS_PLAYER_URIS = (
     "ui://thai-dialogue/player-v1.1.html",
     "ui://thai-dialogue/player-v1.html",
 )
-# Keep individual strings small and aligned to complete Base64 quartets.
+# Parts share one response. Splitting bounds individual strings, not total bytes.
 BASE64_PART_SIZE = 8192
-# Leave room for the envelope and Base64 expansion under a 1 MiB event limit.
+# 720,000 bytes expand to 960,000 Base64 characters, leaving room for JSON
+# in a 1 MiB Codex event. This triggers compression, not a universal file limit.
 INLINE_WAV_LIMIT = 720_000
 
 
@@ -177,7 +179,7 @@ def create_server(
         ] = False,
         audio_delivery: Annotated[
             Literal["meta", "audio_content"],
-            Field(description="One audio carrier: meta for the card, audio_content for native WAV."),
+            Field(description="Default: meta for the card. Select audio_content for native WAV."),
         ] = "meta",
     ) -> CallToolResult:
         """Synthesize a Thai A/B script into a 10-30 second WAV with two preset voices.
@@ -188,9 +190,10 @@ def create_server(
         target_seconds is advisory; successful
         outputs always have an actual duration in [10, 30]. If too short/long,
         revise the script according to the error's suggested_text_ratio and retry.
-        Send audio once. Use audio_delivery="meta" for the player or "audio_content"
-        for a native audio block. Never retry through another carrier automatically.
-        Playback is unconfirmed.
+        By default the card reads audio from _meta.audioBase64Parts. Only request
+        audio_delivery="audio_content" to return one native WAV block instead.
+        Never retry through another delivery mode automatically.
+        playback="unconfirmed" means the server cannot observe this clip being played.
         Keep the original script for grading. Do not reveal it before the learner answers.
         Leave save_files false unless the user asks to save both WAV and transcript JSON.
         First use downloads the model; pre-download before connecting a remote agent.
@@ -253,6 +256,7 @@ def create_server(
                 "model_license": CATALOG[request.provider]["license"],
                 "api_requests": len(turns) if request.provider == "gemini" else 0,
                 "ai_generated": True,
+                # Per-call state at synthesis time. Client compatibility is tested separately.
                 "playback": "unconfirmed",
                 "audio_delivery": audio_delivery,
                 "audio_bytes": len(result.wav),
@@ -307,7 +311,9 @@ def create_server(
                         audio_bytes=len(payload),
                         wav_sha256=wire_hash,
                     )
-                # A single result, without a second audio block or a retrieval cache.
+                # FastMCP serializes response.meta as _meta. The host forwards it to the
+                # card, which joins the parts in order and decodes them using Web Audio.
+                # No second audio block, follow-up request or retrieval cache.
                 response.meta = {
                     **response.structuredContent,
                     "wire_sha256": wire_hash,

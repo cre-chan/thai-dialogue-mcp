@@ -3,15 +3,17 @@ import base64
 import hashlib
 import io
 import json
+import sys
 import wave
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 from mcp.shared.memory import create_connected_server_and_client_session
 from pydantic import ValidationError
 
-from thai_dialogue_mcp.audio import DialogueRequest, Turn, render_dialogue
-from thai_dialogue_mcp.server import create_server, player_payload
+from thai_dialogue_mcp.audio import DialogueRequest, RenderedAudio, Turn, render_dialogue
+from thai_dialogue_mcp.server import create_server
 
 
 def turns():
@@ -151,6 +153,9 @@ def test_player_resource_and_private_listening_result(tmp_path, delivery):
                 t for t in (await client.list_tools()).tools if t.name == "synthesize_thai_dialogue"
             )
             uri = tool.meta["ui"]["resourceUri"]
+            delivery_field = tool.inputSchema["properties"]["audio_delivery"]
+            assert delivery_field["default"] == "meta"
+            assert set(delivery_field["enum"]) == {"meta", "audio_content"}
             assert uri == tool.meta["openai/outputTemplate"] == "ui://thai-dialogue/player-v1.5.html"
             resource = next(r for r in (await client.list_resources()).resources if str(r.uri) == uri)
             card = (await client.read_resource(resource.uri)).contents[0]
@@ -164,6 +169,7 @@ def test_player_resource_and_private_listening_result(tmp_path, delivery):
             script[0]["translation_ja"] = "未公開の訳"
             result = await client.call_tool(tool.name, {"turns": script, "audio_delivery": delivery})
             assert not result.isError
+            assert json.loads(result.content[0].text)["playback"] == "unconfirmed"
             assert not dest.exists()
             if delivery == "meta":
                 assert [item.type for item in result.content] == ["text"]
@@ -205,18 +211,54 @@ def test_player_resource_and_private_listening_result(tmp_path, delivery):
     asyncio.run(run())
 
 
-def test_large_player_payload_is_lossless_and_fits_event():
-    sf = pytest.importorskip("soundfile")
-    samples = (np.sin(np.arange(451440) * 0.12) * 18000).astype("<i2")
+def card_result(wav_bytes):
+    """Send a deterministic mono 24 kHz clip through the actual MCP tool, in memory."""
+    samples = (np.sin(np.arange((wav_bytes - 44) // 2) * 0.12) * 18000).astype("<i2")
     buf = io.BytesIO()
-    sf.write(buf, samples, 24000, format="WAV", subtype="PCM_16")
-    assert len(buf.getvalue()) == 902924
-    fmt, payload = player_payload(buf.getvalue())
-    assert fmt == "flac"
-    assert len(base64.b64encode(payload)) < 1024 * 1024
-    decoded, rate = sf.read(io.BytesIO(payload), dtype="int16")
-    assert rate == 24000
-    np.testing.assert_array_equal(decoded, samples)
+    with wave.open(buf, "wb") as stream:
+        stream.setparams((1, 2, 24000, 0, "NONE", "not compressed"))
+        stream.writeframes(samples.tobytes())
+    clip = RenderedAudio(buf.getvalue(), len(samples) / 24000, [])
+    assert len(clip.wav) == wav_bytes
+
+    async def run():
+        server = create_server(renderer=SimpleNamespace(render=lambda request: clip))
+        async with create_connected_server_and_client_session(server) as client:
+            return await client.call_tool(
+                "synthesize_thai_dialogue", {"turns": [t.model_dump() for t in turns()]}
+            )
+
+    result = asyncio.run(run())
+    assert not result.isError
+    assert [item.type for item in result.content] == ["text"]
+    payload = base64.b64decode("".join(result.meta["audioBase64Parts"]), validate=True)
+    assert result.meta["wire_bytes"] == len(payload)
+    # Measure the full UTF-8 CallToolResult, including the text, arrays and metadata.
+    size = len(result.model_dump_json(by_alias=True, exclude_none=True).encode("utf-8"))
+    return clip.wav, payload, result.meta["wire_format"], size
+
+
+# At/above the compression threshold, the reported 18.81 s case and the 30 s maximum.
+@pytest.mark.parametrize("wav_bytes", [720_000, 720_002, 902_924, 1_440_044])
+def test_card_result_fits_codex_event_and_preserves_samples(wav_bytes):
+    if wav_bytes > 720_000:
+        sf = pytest.importorskip("soundfile")
+    wav, payload, fmt, size = card_result(wav_bytes)
+    assert size <= 1024 * 1024
+    if wav_bytes == 720_000:
+        assert fmt == "wav" and payload == wav
+    else:
+        assert fmt == "flac" and len(payload) < len(wav)
+        decoded, rate = sf.read(io.BytesIO(payload), dtype="int16")
+        assert rate == 24000
+        np.testing.assert_array_equal(decoded, np.frombuffer(wav, dtype="<i2", offset=44))
+
+
+def test_without_flac_large_wav_is_intact_but_can_exceed_codex_event(monkeypatch):
+    monkeypatch.setitem(sys.modules, "soundfile", None)
+    wav, payload, fmt, size = card_result(902_924)
+    assert fmt == "wav" and payload == wav
+    assert size > 1024 * 1024
 
 
 def test_flac_matches_cached_player_checks_on_both_bridges(tmp_path):
