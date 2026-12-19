@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import argparse
+import hashlib
+import re
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BUNDLE = ROOT / "skills/language-drill"
-OUTPUT = BUNDLE / "download/language-drill-skills.zip"
+OUTPUT = ROOT / "dist/language-drill-skills.zip"
 RESOURCES = {
     "language-drill-practice": ["drill.md"],
     "language-drill-setup": ["setup.md", "operations.md"],
@@ -38,9 +41,13 @@ def build_skills(source: Path) -> dict[str, dict[str, bytes]]:
     return skills
 
 
-def build(output: Path = OUTPUT) -> Path:
+def build(output: Path = OUTPUT, *, revision: str | None = None) -> Path:
+    if revision is not None and not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("Expected a full Git commit SHA")
     files = {}
     for name, resources in build_skills(BUNDLE).items():
+        if revision is not None:
+            resources["references/mcp-commit.txt"] = (revision + "\n").encode("ascii")
         for relative, content in resources.items():
             files[f"language-drill-skills/{name}/{relative}"] = content
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -50,8 +57,12 @@ def build(output: Path = OUTPUT) -> Path:
             info.compress_type = zipfile.ZIP_DEFLATED
             info.external_attr = 0o100644 << 16
             archive.writestr(info, content)
+    digest = hashlib.sha256(output.read_bytes()).hexdigest()
+    output.with_suffix(".zip.sha256").write_bytes(f"{digest}  {output.name}\n".encode())
     return output
 
 
 if __name__ == "__main__":
-    print(build())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--revision", help="Full MCP commit SHA for release builds")
+    print(build(revision=parser.parse_args().revision))

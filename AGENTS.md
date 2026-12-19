@@ -34,11 +34,23 @@ uv run --all-extras ruff check .
 git diff --check
 ```
 
-配布ZIPは `skills/language-drill/download/language-drill-skills.zip`。
-SKILL、参照資料、補助スクリプトを変更したら再生成し、
-同じ入力から同じZIPができることと、展開後の参照がSKILL内で解決することをテストする。
+配布原本は `skills/language-drill/`。ZIPとSHA-256は `dist/` に生成し、Gitに追加しない。
+SKILL、参照資料、補助スクリプトを変更したら、同じ入力から同じZIPができることと、
+展開後の参照がSKILL内で解決することをテストする。
+`python3 -m unittest discover -s tests -p test_skill_bundle.py` は標準ライブラリだけで動く。
 音声の任意依存なしの環境では、基本依存・開発依存でSKILL関連を検証できる。
 実モデルやGoogle SDKの未導入でスキップされたテストは、成功数に含めない。
 
 Macのローカルアクセスの許可画面、実Tunnel、ChatGPT/dotsでの
 SKILL選択・音声表示は別途実機で検証する。実施済みと未確認をPR本文に明記する。
+
+## SKILLのリリース
+
+- 通常のビルドは開発用。配布版を再現するには、対象のクリーンな作業ツリーで
+  `python3 scripts/build_skill_bundle.py --revision "$(git rev-parse HEAD)"` を実行する。
+- PRではビルドと検証だけを行う。リリース担当者が公開対象のコミットに
+  `v<メジャー>.<マイナー>.<パッチ>` 形式のタグを付けてpushすると、GitHub Actionsが
+  検証済みのZIPと `.zip.sha256` をGitHub Releasesに添付する。リリースは手動で先に作成しない。
+- 初回の公開後、最新版とタグ固定の両方でZIPを取得し、同じタグのチェックサムを
+  `shasum -a 256 -c language-drill-skills.zip.sha256` で確認する。
+  `references/mcp-commit.txt` とタグのコミットの一致を確認し、両READMEの移行前の案内を外す。

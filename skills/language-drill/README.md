@@ -8,9 +8,15 @@
 現時点のセットアップには、Macのファイル操作・コマンド実行のローカル権限を許可したCodexまたはdotsが必要です。
 
 1. このMacへのローカルアクセスを許可したCodexまたはdotsのチャットを開きます。
-2. [言語ドリルSKILLのZIP](download/language-drill-skills.zip?raw=1)のリンク先URLと、次の依頼文を送ります。
+2. [言語ドリルSKILLのZIP](https://github.com/cre-chan/thai-dialogue-mcp/releases/latest/download/language-drill-skills.zip)のリンク先URLと、次の依頼文を送ります。
 
-> このURLからSKILLのZIPを取得し、3つのSKILLをこのMacの `~/.agents/skills/` に導入してください。他のSKILLは変更せず、バックアップは不要です。必要な権限が不足している場合は、対象操作の権限をリクエストしてください。その後、同梱の `language-drill-setup` と参照資料を読み、既存環境を再利用してWayuのセットアップ・接続確認・約20秒の音声生成まで進めてください。無料・ローカル実行を優先し、必要な本人操作だけ案内してください。
+> このURLからSKILLのZIPを取得してください。同じリリースの `language-drill-skills.zip.sha256` と照合し、一致したら3つのSKILLをこのMacの `~/.agents/skills/` に導入してください。他のSKILLは変更せず、バックアップは不要です。必要な権限が不足している場合は、対象操作の権限をリクエストしてください。その後、同梱の `language-drill-setup` と参照資料を読み、既存環境を再利用してWayuのセットアップ・接続確認・約20秒の音声生成まで進めてください。無料・ローカル実行を優先し、必要な本人操作だけ案内してください。
+
+特定の版を使う場合は、[リリース一覧](https://github.com/cre-chan/thai-dialogue-mcp/releases)でその版の `language-drill-skills.zip` を選びます。
+初回リリースまでは[移行前のZIP](https://raw.githubusercontent.com/cre-chan/thai-dialogue-mcp/0efb38fb6e848e63684c79a9a80792be7054d2bd/skills/language-drill/download/language-drill-skills.zip)を使えます。
+旧版のURLを渡す場合は、次の一文も添えてください。
+
+> 移行前のZIPにはチェックサムファイルがないため、SHA-256を `42a39ac29c38116abd7b881a7339cba53a3a9ca8dc6489f7cd24a636070a39ed` と照合し、新規導入ではZIPのURLと同じコミットのMCP本体を使ってください。
 
 AIから対象操作の権限要求が出たら、内容を確認して承認してください。
 Macで実行する機能がないチャットでは、権限要求だけでMacを操作できるようにはなりません。
@@ -52,7 +58,7 @@ AIに次のように依頼してください。
 
 ## 更新・削除
 
-更新は新しいZIPのURLをAIへ渡し「このURLのZIPで3つのSKILLを更新して。必要な権限はリクエストして。バックアップは不要」と依頼します。
+更新は新しいZIPのURLをAIへ渡し「このURLのZIPを同じリリースのSHA-256と照合してから3つのSKILLを更新して。必要な権限はリクエストして。バックアップは不要」と依頼します。
 MCP設定やキーは変更せず、対象の3つのSKILLだけを置き換えます。
 
 削除はFinderの「移動 → フォルダへ移動」で `~/.agents/skills/` を開き、次の3フォルダだけを
