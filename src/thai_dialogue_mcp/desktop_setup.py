@@ -12,22 +12,31 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+from .catalog import CATALOG
+
 SERVER_NAME = "thai-dialogue"
 
 
 def build_settings(project_dir: Path, uv_command: str, provider: str) -> dict:
     """Use absolute paths so GUI launches do not depend on the terminal's PATH/cwd."""
+    local = CATALOG[provider]["local"]
+    env = {"THAI_MCP_OUTPUT_DIR": str(project_dir / "output")}
+    if local:
+        # uv's network policy is independent of the server's model downloads.
+        env["UV_OFFLINE"] = "1"
     return {
         "command": uv_command,
         "args": [
             "--directory",
             str(project_dir),
             "run",
-            "--locked",
-            "--all-extras",
+            "--no-sync",
             "thai-dialogue-mcp",
+            "--transport",
+            "stdio",
             "--provider",
             provider,
+            *(["--offline"] if local else []),
         ],
         "cwd": str(project_dir),
         "enabled": True,
@@ -35,8 +44,8 @@ def build_settings(project_dir: Path, uv_command: str, provider: str) -> dict:
         "tool_timeout_sec": 300,
         "enabled_tools": ["list_tts_providers", "synthesize_thai_dialogue"],
         # Allow forwarding an existing key; never copy its value into config.toml.
-        "env_vars": ["GEMINI_API_KEY"],
-        "env": {"THAI_MCP_OUTPUT_DIR": str(project_dir / "output")},
+        "env_vars": [] if local else ["GEMINI_API_KEY"],
+        "env": env,
     }
 
 
@@ -98,8 +107,8 @@ def save_config(path: Path, original: bytes, updated: bytes) -> Path | None:
     return None
 
 
-async def check_server(settings: dict) -> None:
-    """Initialize the exact configured command and list tools; do not synthesize or call APIs."""
+async def check_server(settings: dict, provider: str) -> None:
+    """Check tools and provider availability in the configured process without synthesis."""
     from datetime import timedelta
 
     from mcp import ClientSession, StdioServerParameters
@@ -121,6 +130,19 @@ async def check_server(settings: dict) -> None:
         names = {tool.name for tool in tools.tools}
         if not set(settings["enabled_tools"]).issubset(names):
             raise ValueError("MCPの必要な2ツールを取得できませんでした。設定は保存していません。")
+        result = await session.call_tool("list_tts_providers", {})
+
+    # Tool discovery alone also works in a base-only installation.
+    if result.isError:
+        raise ValueError("MCPの方式一覧を取得できません。設定は保存していません。")
+    data = json.loads(next(block.text for block in result.content if block.type == "text"))
+    if data.get("default_provider") != provider:
+        raise ValueError("MCPの既定方式を確認できません。設定は保存していません。")
+    if not any(
+        p.get("provider") == provider and p.get("dependency_installed") is True
+        for p in data.get("providers", [])
+    ):
+        raise ValueError(f"{provider} の依存が未導入です。設定は保存していません。")
 
 
 def main() -> None:
@@ -155,7 +177,7 @@ def main() -> None:
         print(f"保存予定: {config}\n\n{settings_block(settings)}")
         return
     print("MCPを一時起動して接続とツール一覧を確認します（音声生成は行いません）。", flush=True)
-    asyncio.run(check_server(settings))
+    asyncio.run(check_server(settings, args.provider))
     save_config(config, original, updated)
     print(
         f"ローカルMCP設定を保存しました: {config}"

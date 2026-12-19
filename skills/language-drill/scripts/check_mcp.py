@@ -10,6 +10,7 @@ from datetime import timedelta
 from pathlib import Path
 
 from safe_diagnostics import exception_details
+from stdio_command import stdio_command
 
 REQUIRED_TOOLS = {"list_tts_providers", "synthesize_thai_dialogue"}
 
@@ -22,17 +23,12 @@ async def probe(args: argparse.Namespace, state: dict | None = None) -> dict:
     state["stage"] = "launch"
     async with AsyncExitStack() as stack:
         project = args.project_dir.expanduser().resolve()
+        command, *arguments = stdio_command(project, args.provider)
         read, write = await stack.enter_async_context(
             stdio_client(
                 StdioServerParameters(
-                    command="/bin/sh",
-                    args=[
-                        str(project / "scripts/start-mcp.sh"),
-                        "--transport",
-                        "stdio",
-                        "--provider",
-                        args.provider,
-                    ],
+                    command=command,
+                    args=arguments,
                     cwd=str(project),
                 )
             )

@@ -1,8 +1,56 @@
+import asyncio
+import sys
 import tomllib
 
 import pytest
 
-from thai_dialogue_mcp.desktop_setup import build_settings, prepare_config, save_config
+from thai_dialogue_mcp.desktop_setup import (
+    build_settings,
+    check_server,
+    prepare_config,
+    save_config,
+)
+
+
+@pytest.mark.parametrize("provider", ["wayu", "vachana", "gemini"])
+def test_desktop_uses_prepared_environment_and_local_models_offline(tmp_path, provider):
+    settings = build_settings(tmp_path, "/usr/bin/uv", provider)
+    uv_args = settings["args"]
+    server = uv_args.index("thai-dialogue-mcp")
+    assert "--no-sync" in uv_args[:server]
+    assert "--all-extras" not in uv_args
+    expected = ["--transport", "stdio", "--provider", provider]
+    if provider != "gemini":
+        expected.append("--offline")
+        assert settings["env"]["UV_OFFLINE"] == "1"
+        assert "GEMINI_API_KEY" not in settings["env_vars"]
+    else:
+        assert "GEMINI_API_KEY" in settings["env_vars"]
+    assert uv_args[server + 1 :] == expected
+
+
+def test_registration_checks_the_selected_dependency_in_the_child(tmp_path):
+    settings = build_settings(tmp_path, "/usr/bin/uv", "wayu")
+    settings["command"] = sys.executable
+    settings["args"] = [
+        "-c",
+        """
+from mcp.server.fastmcp import FastMCP
+mcp = FastMCP("base-only")
+@mcp.tool()
+def list_tts_providers() -> dict:
+    return {"default_provider": "wayu", "providers": [
+        {"provider": "vachana", "dependency_installed": True},
+        {"provider": "wayu", "dependency_installed": False},
+    ]}
+@mcp.tool()
+def synthesize_thai_dialogue() -> str:
+    raise AssertionError("unexpected synthesis")
+mcp.run(transport="stdio")
+""",
+    ]
+    with pytest.raises(ValueError, match="wayu の依存が未導入"):
+        asyncio.run(check_server(settings, "wayu"))
 
 
 def test_adds_only_named_server_and_preserves_other_settings(tmp_path):

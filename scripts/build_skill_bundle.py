@@ -26,6 +26,7 @@ def build_skills(source: Path) -> dict[str, dict[str, bytes]]:
                 "check_mcp.py",
                 "configure_tunnel.py",
                 "safe_diagnostics.py",
+                "stdio_command.py",
                 "prepare_key_file.py",
             ):
                 paths[f"scripts/{script}"] = source / "scripts" / script

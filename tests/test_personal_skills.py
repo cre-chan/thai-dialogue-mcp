@@ -63,6 +63,7 @@ def test_tunnel_uses_key_reference_and_quotes_stdio_paths(tunnel_args):
         "stdio",
         "--provider",
         "vachana",
+        "--offline",
     ]
     assert "--mcp-server-url" not in command
 
@@ -225,7 +226,9 @@ def test_init_failure_retains_exit_code_and_sanitized_reason(
     assert not tunnel_args.profile_dir.exists()
 
 
-def test_probe_launches_the_configured_provider_with_real_stdio(tunnel_args):
+@pytest.mark.parametrize("provider", ["wayu", "vachana", "gemini"])
+def test_probe_launches_the_configured_provider_with_real_stdio(tunnel_args, provider):
+    tunnel_args.provider = provider
     module = load_script("check_mcp")
     repo = BUNDLE.parents[1]
     (tunnel_args.project_dir / "scripts/start-mcp.sh").write_bytes(
@@ -240,7 +243,9 @@ from mcp.server.fastmcp import FastMCP
 p = argparse.ArgumentParser()
 p.add_argument('--provider')
 p.add_argument('--transport')
+p.add_argument('--offline', action='store_true')
 args = p.parse_args()
+assert args.offline == (args.provider in ('wayu', 'vachana'))
 mcp = FastMCP('provider-check')
 @mcp.tool()
 def list_tts_providers() -> dict:
@@ -259,7 +264,8 @@ mcp.run(transport=args.transport)
     )
     command, _ = tunnel.profile_command(tunnel_args, "tunnel-client")
     child = shlex.split(command[command.index("--mcp-command") + 1])
-    assert child[child.index("--provider") + 1] == result["default_provider"] == "vachana"
+    assert child[child.index("--provider") + 1] == result["default_provider"] == provider
+    assert ("--offline" in child) == (provider != "gemini")
     assert result["audio_generation"] == "not_tested"
 
 
@@ -321,3 +327,4 @@ def test_distributed_zip_matches_sources_and_has_only_self_contained_skills(tmp_
         if name != "language-drill-practice":
             assert (skill / "scripts/check_mcp.py").is_file()
             assert (skill / "scripts/configure_tunnel.py").is_file()
+            assert (skill / "scripts/stdio_command.py").is_file()
