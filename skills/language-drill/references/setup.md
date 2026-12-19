@@ -30,29 +30,47 @@ Tunnel Client・既存プロファイル・runtimeを確認する。秘密値を
 
 MCPコードが未取得ならAIが公式リポジトリを取得し、必要な依存を入れる。
 ユーザーがPRや特定の配布版を指定した場合はそのコードを使用する。
-Pythonは3.11、依存はuv.lockに従う。利用するextraをsyncとrunで揃える。
+Pythonは3.11、依存はuv.lockに従う。`THAI_PROVIDER` は `wayu`、`vachana`、`gemini` のいずれか。
+選んだ方式の依存だけを追加する。`--inexact` で既存の他方式の依存を残し、起動時は
+`--no-sync` で準備済みの環境を使う。取得済みのリポジトリではcloneを省く。
 CLTがmacOSと不整合ならAppleのソフトウェアアップデートか公式CLT更新を案内し、CLTを削除しない。
 
 ```sh
 git clone https://github.com/cre-chan/thai-dialogue-mcp.git "$THAI_MCP_REPO"
-uv --directory "$THAI_MCP_REPO" sync --locked --all-extras
+uv --directory "$THAI_MCP_REPO" sync --locked --inexact --no-dev --extra "$THAI_PROVIDER"
 ```
 
-希望された方式だけモデルを準備し、音声の動作を確認する。WayuはCC-BY-NC-4.0、
-VachanaのモデルカードはMIT。Geminiは明示指定時だけ使用し、課金状態を推測しない。
+WayuはCC-BY-NC-4.0、VachanaのモデルカードはMIT。Geminiは明示指定時だけ使用し、
+課金状態を推測しない。Geminiにはローカルモデルがないため、次の取得・確認は両方省く。
+
+Wayu・Vachanaでは、まず次のコマンドで既存キャッシュだけでモデルを準備できるか確認する。
+ここでの `--offline` はMCPに渡す。成功すればオンライン取得を省く。
 
 ```sh
-uv --directory "$THAI_MCP_REPO" run --all-extras thai-dialogue-mcp \
+uv --directory "$THAI_MCP_REPO" run --no-sync thai-dialogue-mcp \
+  --download-model --provider "$THAI_PROVIDER" --offline
+```
+
+モデルが不足していて取得が許可されている場合だけ、次のコマンドで準備する。
+続いて上のオフライン確認を再実行し、成功してから登録する。認証エラーや429は自動再試行しない。
+
+```sh
+uv --directory "$THAI_MCP_REPO" run --no-sync thai-dialogue-mcp \
   --download-model --provider "$THAI_PROVIDER"
 ```
 
+新規のローカル登録、Tunnelの子プロセス、診断はいずれもWayu・Vachanaでは
+`--offline` を付けて起動する。Geminiはオンラインで起動する。既存登録を再利用する場合は、
+実際の引数とキャッシュの場所を確認し、異なる設定を無断で上書きしない。
+
 ## 2-A. Mac内から直接利用する
 
-未登録の場合、AIが `thai-dialogue-mcp-setup` を実行する。既存登録と競合したら無条件に上書きしない。
+未登録の場合、AIが `thai-dialogue-mcp-setup` を実行する。保存前に子プロセスで既定方式と
+選択した方式の依存を確認する。既存登録と競合したら無条件に上書きしない。
 設定の余分なコピーは残さず、対象項目だけを変更・検証する。
 
 ```sh
-uv --directory "$THAI_MCP_REPO" run --all-extras thai-dialogue-mcp-setup --provider "$THAI_PROVIDER"
+uv --directory "$THAI_MCP_REPO" run --no-sync thai-dialogue-mcp-setup --provider "$THAI_PROVIDER"
 ```
 
 クライアントがstdioプロセスを起動する。ユーザーに別サーバーを常駐させる操作を求めない。
@@ -122,10 +140,11 @@ ChatGPTのPluginsでカスタムMCPを追加し、接続Tunnelと実際のIDを�
 
 ```sh
 "$THAI_MCP_REPO/.venv/bin/python" "$THAI_DRILL_SKILL/scripts/check_mcp.py" \
-  --project-dir "$THAI_MCP_REPO" --provider "$THAI_PROVIDER"
+  --project-dir "$THAI_MCP_REPO" --provider "$THAI_PROVIDER" --json
 ```
 
 このプローブは同じproviderとstdio引数でMCPを起動する。モデルをロードせず、Google APIも呼ばない。
+対象方式の `dependency_installed` も確認する。未導入なら手順1でその方式だけを準備する。
 失敗時は段階・HTTPステータス・数値のRetry-After・既知の原因だけを報告し、秘密や生のログは共有しない。
 429・認証エラーを自動再試行しない。接続の成功を音声生成成功と扱わない。
 

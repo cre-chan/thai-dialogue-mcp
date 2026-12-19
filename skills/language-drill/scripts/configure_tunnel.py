@@ -11,6 +11,7 @@ import subprocess
 from pathlib import Path
 
 from safe_diagnostics import exception_details, process_details
+from stdio_command import stdio_command
 
 
 def profile_command(args: argparse.Namespace, executable: str) -> tuple[list[str], Path]:
@@ -47,21 +48,7 @@ def profile_command(args: argparse.Namespace, executable: str) -> tuple[list[str
     launcher = project / "scripts/start-mcp.sh"
     if not launcher.is_file() or not (project / ".venv/bin/thai-dialogue-mcp").is_file():
         raise ValueError("対象checkoutのランチャーと仮想環境を先に準備してください。")
-    command.extend(
-        [
-            "--mcp-command",
-            shlex.join(
-                [
-                    "/bin/sh",
-                    str(launcher),
-                    "--transport",
-                    "stdio",
-                    "--provider",
-                    args.provider or "wayu",
-                ]
-            ),
-        ]
-    )
+    command.extend(["--mcp-command", shlex.join(stdio_command(project, args.provider))])
     return command, profile
 
 

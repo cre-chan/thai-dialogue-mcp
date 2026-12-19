@@ -264,7 +264,8 @@ class ProviderPool:
             )
         if not module_installed(CATALOG[name]["module"]):
             raise ProviderError(
-                "missing_dependency", f"Install this provider: uv sync --extra {name}"
+                "missing_dependency",
+                f"Install this provider: uv sync --locked --inexact --no-dev --extra {name}",
             )
         if name not in self.engines:
             if name == "wayu":
