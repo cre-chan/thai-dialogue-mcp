@@ -3,11 +3,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import hashlib
+import io
 import json
 import os
 from importlib.resources import files
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import uuid4
 
 from mcp.server.fastmcp import FastMCP
@@ -48,7 +50,35 @@ def text_result(data: dict, *, error: bool = False) -> CallToolResult:
     )
 
 
-PLAYER_URI = "ui://thai-dialogue/player-v1.html"
+PLAYER_URI = "ui://thai-dialogue/player-v1.5.html"
+PREVIOUS_PLAYER_URIS = (
+    "ui://thai-dialogue/player-v1.4.html",
+    "ui://thai-dialogue/player-v1.3.html",
+    "ui://thai-dialogue/player-v1.2.html",
+    "ui://thai-dialogue/player-v1.1.html",
+    "ui://thai-dialogue/player-v1.html",
+)
+# Keep individual strings small and aligned to complete Base64 quartets.
+BASE64_PART_SIZE = 8192
+# Leave room for the envelope and Base64 expansion under a 1 MiB event limit.
+INLINE_WAV_LIMIT = 720_000
+
+
+def player_payload(wav: bytes) -> tuple[str, bytes]:
+    """Losslessly shrink large PCM WAVs in memory, using Wayu's existing dependency."""
+    if len(wav) <= INLINE_WAV_LIMIT:
+        return "wav", wav
+    try:
+        import soundfile as sf
+
+        samples, rate = sf.read(io.BytesIO(wav), dtype="int16")
+        with io.BytesIO() as out:
+            sf.write(out, samples, rate, format="FLAC", subtype="PCM_16")
+            compressed = out.getvalue()
+    except (ImportError, OSError, RuntimeError, ValueError):
+        # Providers without libsndfile can still use the original WAV.
+        return "wav", wav
+    return ("flac", compressed) if len(compressed) < len(wav) else ("wav", wav)
 
 
 class DialogueServer(FastMCP):
@@ -87,14 +117,17 @@ def create_server(
     # One running generation; additional calls wait without blocking the event loop.
     generation_lock = asyncio.Lock()
 
-    @mcp.resource(
-        PLAYER_URI,
-        mime_type="text/html;profile=mcp-app",
-        meta={"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
-    )
     def audio_player() -> str:
         """Inline Thai listening player with no external assets."""
         return files("thai_dialogue_mcp").joinpath("player.html").read_text(encoding="utf-8")
+
+    # Older conversations may still reference the previous template.
+    for uri in (PLAYER_URI, *PREVIOUS_PLAYER_URIS):
+        mcp.resource(
+            uri,
+            mime_type="text/html;profile=mcp-app",
+            meta={"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
+        )(audio_player)
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def list_tts_providers() -> dict:
@@ -142,6 +175,10 @@ def create_server(
         save_files: Annotated[
             StrictBool, Field(description="Save WAV and transcript JSON only on explicit request.")
         ] = False,
+        audio_delivery: Annotated[
+            Literal["meta", "audio_content"],
+            Field(description="One audio carrier: meta for the card, audio_content for native WAV."),
+        ] = "meta",
     ) -> CallToolResult:
         """Synthesize a Thai A/B script into a 10-30 second WAV with two preset voices.
 
@@ -151,7 +188,9 @@ def create_server(
         target_seconds is advisory; successful
         outputs always have an actual duration in [10, 30]. If too short/long,
         revise the script according to the error's suggested_text_ratio and retry.
-        Returns in-memory audio for the player and audio-capable clients. Playback is unconfirmed.
+        Send audio once. Use audio_delivery="meta" for the player or "audio_content"
+        for a native audio block. Never retry through another carrier automatically.
+        Playback is unconfirmed.
         Keep the original script for grading. Do not reveal it before the learner answers.
         Leave save_files false unless the user asks to save both WAV and transcript JSON.
         First use downloads the model; pre-download before connecting a remote agent.
@@ -215,6 +254,9 @@ def create_server(
                 "api_requests": len(turns) if request.provider == "gemini" else 0,
                 "ai_generated": True,
                 "playback": "unconfirmed",
+                "audio_delivery": audio_delivery,
+                "audio_bytes": len(result.wav),
+                "wav_sha256": hashlib.sha256(result.wav).hexdigest()[:16],
                 "saved": False,
             }
             if save_files:
@@ -239,11 +281,43 @@ def create_server(
                 else:
                     metadata = saved
 
+            wire_format, payload = (
+                player_payload(result.wav) if audio_delivery == "meta" else ("wav", result.wav)
+            )
+            metadata.update(wire_format=wire_format, wire_bytes=len(payload))
             response = text_result(metadata)
-            encoded = base64.b64encode(result.wav).decode("ascii")
-            # UI-only metadata survives hosts that omit AudioContent from the conversation.
-            response.meta = {"audioBase64": encoded}
-            response.content.append(AudioContent(type="audio", mimeType="audio/wav", data=encoded))
+            encoded = base64.b64encode(payload).decode("ascii")
+            # ChatGPT maps structuredContent to toolOutput. Never put the WAV or script there.
+            response.structuredContent = {
+                key: metadata[key]
+                for key in (
+                    "duration_seconds", "audio_bytes", "audio_delivery", "wav_sha256", "saved",
+                    "wire_format", "wire_bytes",
+                )
+            }
+            if audio_delivery == "meta":
+                wire_hash = hashlib.sha256(payload).hexdigest()[:16]
+                if wire_format == "flac":
+                    # Cached v1.3 players validate the received bytes against these
+                    # two legacy fields in either bridge. Keep the source WAV
+                    # properties separate, including in the original text report.
+                    response.structuredContent.update(
+                        original_wav_bytes=metadata["audio_bytes"],
+                        original_wav_sha256=metadata["wav_sha256"],
+                        audio_bytes=len(payload),
+                        wav_sha256=wire_hash,
+                    )
+                # A single result, without a second audio block or a retrieval cache.
+                response.meta = {
+                    **response.structuredContent,
+                    "wire_sha256": wire_hash,
+                    "audioBase64Parts": [
+                        encoded[i : i + BASE64_PART_SIZE]
+                        for i in range(0, len(encoded), BASE64_PART_SIZE)
+                    ]
+                }
+            else:
+                response.content.append(AudioContent(type="audio", mimeType="audio/wav", data=encoded))
             return response
 
     return mcp

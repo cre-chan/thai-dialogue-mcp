@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import hashlib
 import io
 import json
 import wave
@@ -10,7 +11,7 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from pydantic import ValidationError
 
 from thai_dialogue_mcp.audio import DialogueRequest, Turn, render_dialogue
-from thai_dialogue_mcp.server import create_server
+from thai_dialogue_mcp.server import create_server, player_payload
 
 
 def turns():
@@ -76,8 +77,9 @@ def test_mcp_roundtrip_duration_audio_and_output(tmp_path, seconds, ok):
             assert result.isError == (not ok)
             metadata = json.loads(result.content[0].text)
             if ok:
-                wav = base64.b64decode(result.content[1].data)
-                assert result.meta["audioBase64"] == result.content[1].data
+                assert metadata["audio_delivery"] == "meta"
+                assert len(result.content) == 1
+                wav = base64.b64decode("".join(result.meta["audioBase64Parts"]), validate=True)
                 with wave.open(io.BytesIO(wav)) as stream:
                     assert stream.getnframes() / stream.getframerate() == metadata["duration_seconds"]
                 assert metadata["saved"] is False
@@ -139,7 +141,8 @@ def test_explicit_voice_overrides():
     assert request.voices == {"A": "th_f_2", "B": "th_m_2"}
 
 
-def test_player_resource_and_private_listening_result(tmp_path):
+@pytest.mark.parametrize("delivery", ["meta", "audio_content"])
+def test_player_resource_and_private_listening_result(tmp_path, delivery):
     async def run():
         dest = tmp_path / "missing"
         server = create_server(renderer=FakeEngine(6), output_dir=dest)
@@ -148,17 +151,47 @@ def test_player_resource_and_private_listening_result(tmp_path):
                 t for t in (await client.list_tools()).tools if t.name == "synthesize_thai_dialogue"
             )
             uri = tool.meta["ui"]["resourceUri"]
+            assert uri == tool.meta["openai/outputTemplate"] == "ui://thai-dialogue/player-v1.5.html"
             resource = next(r for r in (await client.list_resources()).resources if str(r.uri) == uri)
             card = (await client.read_resource(resource.uri)).contents[0]
+            legacy = await client.read_resource("ui://thai-dialogue/player-v1.html")
+            assert legacy.contents[0].text == card.text
+            assert "受信診断" in card.text
             assert card.mimeType == "text/html;profile=mcp-app"
             assert "ui/notifications/tool-result" in card.text
             assert not card.meta["ui"]["csp"]["connectDomains"]
             script = [t.model_dump() for t in turns()]
             script[0]["translation_ja"] = "未公開の訳"
-            result = await client.call_tool(tool.name, {"turns": script})
+            result = await client.call_tool(tool.name, {"turns": script, "audio_delivery": delivery})
             assert not result.isError
             assert not dest.exists()
-            assert result.meta["audioBase64"] not in result.content[0].text
+            if delivery == "meta":
+                assert [item.type for item in result.content] == ["text"]
+                assert set(result.meta) == set(result.structuredContent) | {"audioBase64Parts", "wire_sha256"}
+                for key in ("audio_bytes", "wav_sha256"):
+                    assert result.meta[key] == result.structuredContent[key]
+                parts = result.meta["audioBase64Parts"]
+                assert len(parts) > 1
+                assert all(len(part) == 8192 for part in parts[:-1])
+                assert 0 < len(parts[-1]) <= 8192
+                encoded = "".join(parts)
+            else:
+                assert not result.meta
+                assert [item.type for item in result.content] == ["text", "audio"]
+                assert result.content[1].mimeType == "audio/wav"
+                encoded = result.content[1].data
+            wav = base64.b64decode(encoded, validate=True)
+            assert result.model_dump_json(by_alias=True).count(encoded) == (delivery == "audio_content")
+            assert result.structuredContent["audio_delivery"] == delivery
+            assert result.structuredContent["audio_bytes"] == len(wav)
+            assert result.structuredContent["wire_bytes"] == len(wav)
+            assert result.structuredContent["wire_format"] == "wav"
+            assert result.structuredContent["wav_sha256"] == hashlib.sha256(wav).hexdigest()[:16]
+            assert result.structuredContent["saved"] is False
+            assert encoded not in json.dumps(result.structuredContent)
+            assert encoded not in result.content[0].text
+            invalid = await client.call_tool(tool.name, {"turns": script, "audio_delivery": "both"})
+            assert invalid.isError and not dest.exists()
             for turn in script:
                 assert turn["text"] not in result.model_dump_json()
             assert "未公開の訳" not in result.model_dump_json()
@@ -168,6 +201,45 @@ def test_player_resource_and_private_listening_result(tmp_path):
             assert "未公開の訳" not in error.content[0].text
             assert script[0]["text"] not in error.content[0].text
             assert not dest.exists()
+
+    asyncio.run(run())
+
+
+def test_large_player_payload_is_lossless_and_fits_event():
+    sf = pytest.importorskip("soundfile")
+    samples = (np.sin(np.arange(451440) * 0.12) * 18000).astype("<i2")
+    buf = io.BytesIO()
+    sf.write(buf, samples, 24000, format="WAV", subtype="PCM_16")
+    assert len(buf.getvalue()) == 902924
+    fmt, payload = player_payload(buf.getvalue())
+    assert fmt == "flac"
+    assert len(base64.b64encode(payload)) < 1024 * 1024
+    decoded, rate = sf.read(io.BytesIO(payload), dtype="int16")
+    assert rate == 24000
+    np.testing.assert_array_equal(decoded, samples)
+
+
+def test_flac_matches_cached_player_checks_on_both_bridges(tmp_path):
+    pytest.importorskip("soundfile")
+
+    async def run():
+        server = create_server(renderer=FakeEngine(12), output_dir=tmp_path)
+        async with create_connected_server_and_client_session(server) as client:
+            args = {"turns": [t.model_dump() for t in turns()], "save_files": False}
+            result = await client.call_tool("synthesize_thai_dialogue", args)
+            assert not result.isError and [item.type for item in result.content] == ["text"]
+            original = json.loads(result.content[0].text)
+            encoded = "".join(result.meta["audioBase64Parts"])
+            payload = base64.b64decode(encoded, validate=True)
+            assert payload.startswith(b"fLaC") and len(payload) < original["audio_bytes"]
+            digest = hashlib.sha256(payload).hexdigest()[:16]
+            for view in (result.meta, result.structuredContent):
+                assert view["audio_bytes"] == view["wire_bytes"] == len(payload)
+                assert view["wav_sha256"] == result.meta["wire_sha256"] == digest
+                assert view["original_wav_bytes"] == original["audio_bytes"]
+                assert view["original_wav_sha256"] == original["wav_sha256"]
+            assert "audioBase64Parts" not in result.structuredContent
+            assert not list(tmp_path.iterdir())
 
     asyncio.run(run())
 
@@ -183,7 +255,7 @@ def test_explicit_save_keeps_timeline_only_in_json(tmp_path):
             assert meta["saved"] and "turns" not in meta
             wav = next(tmp_path.glob("*.wav"))
             assert str(wav) == meta["audio_path"]
-            assert wav.read_bytes() == base64.b64decode(result.meta["audioBase64"])
+            assert wav.read_bytes() == base64.b64decode("".join(result.meta["audioBase64Parts"]))
             saved = json.loads(wav.with_suffix(".json").read_text())
             assert saved["turns"][0]["text"] == args["turns"][0]["text"]
             assert saved["turns"][-1]["end_seconds"] == meta["duration_seconds"]
@@ -205,7 +277,7 @@ def test_save_failure_returns_audio_without_partial_files(tmp_path, monkeypatch)
             meta = json.loads(result.content[0].text)
             assert not meta["saved"] and meta["save_error"] == "write_failed"
             assert "audio_path" not in meta and "private path" not in result.content[0].text
-            assert result.content[1].type == "audio"
+            assert result.meta["audioBase64Parts"]
             assert not list(tmp_path.iterdir())
 
     asyncio.run(run())
