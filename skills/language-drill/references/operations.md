@@ -25,7 +25,10 @@ process_runningだけで完了とせず、healthy/ready、実ツール、音声�
 
 ## 更新・接続変更
 
-SKILLは新しい配布ZIPから更新する。旧版のバックアップは残さない。
+SKILLはGitHub Releasesの `language-drill-skills.zip` から更新する。
+取得する版を一度だけ確定し、同じタグの `language-drill-skills.zip.sha256` と
+ZIPのSHA-256を展開前に照合する。取得失敗・不一致なら既存環境を変更しない。
+対象の3つのSKILLだけを更新し、旧版のバックアップは残さない。
 MCPのコード開発・checkout・テスト手順はリポジトリのAGENTS.mdに従う開発作業であり、利用者の更新条件にしない。
 
 接続先・provider・キーを変える場合は、新しい候補設定を作って検証する。
