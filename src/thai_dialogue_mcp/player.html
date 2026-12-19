@@ -1,0 +1,324 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>タイ語の聞き取り</title>
+<style>
+  :root { color-scheme: light dark; font: 15px system-ui, sans-serif; --accent: #087668 }
+  @media (prefers-color-scheme: dark) { :root { --accent: #62d7bd } }
+  body { margin: 0; padding: 16px; color: CanvasText; background: Canvas }
+  header, section { display: flex; align-items: center; gap: 12px }
+  header { justify-content: space-between; margin-bottom: 14px }
+  small, output { font-size: 12px; opacity: .8 }
+  button { background: var(--accent); color: Canvas; border: 0; border-radius: 24px;
+           min-height: 44px; padding: 0 16px; font: inherit; font-weight: 600; cursor: pointer }
+  button:disabled { opacity: .5; cursor: default }
+  input { flex: 1; min-width: 0; margin: 0; height: 36px; accent-color: var(--accent) }
+  output { font-variant-numeric: tabular-nums; white-space: nowrap }
+  [role=status] { font-size: 13px; margin: 8px 0 0 }
+  [role=status]:empty { display: none }
+  details { margin-top: 10px; font-size: 12px }
+  summary { cursor: pointer; width: fit-content }
+  pre { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; margin-bottom: 0 }
+</style>
+<header><strong>タイ語の聞き取り</strong><small>AI生成音声</small></header>
+<section aria-label="会話の再生">
+  <button disabled>再生</button>
+  <input type="range" min="0" max="1" value="0" step="0.1" disabled aria-label="再生位置">
+  <output aria-live="off">0:00 / –:––</output>
+</section>
+<p role="status">音声を待っています…</p>
+<details>
+  <summary>受信診断 · v1.5</summary>
+  <pre></pre>
+</details>
+<script>
+  const button = document.querySelector("button");
+  const seek = document.querySelector("input");
+  const counter = document.querySelector("output");
+  const statusLine = document.querySelector("[role=status]");
+  let context, buffer, source, start, frame, currentData;
+  const clock = t => "0:" + String(Math.floor(t)).padStart(2, "0");
+  function show(seconds) {
+    seek.value = seconds;
+    counter.textContent = clock(seconds) + " / " + clock(buffer.duration);
+    seek.setAttribute("aria-valuetext", seconds.toFixed(1) + "秒");
+  }
+  function pause() {
+    cancelAnimationFrame(frame);
+    if (source) {
+      source.onended = null;
+      source.stop();
+      source.disconnect();
+      source = null;
+    }
+    button.textContent = "再生";
+  }
+  function startAt(offset) {
+    pause();
+    if (offset >= buffer.duration) offset = 0;
+    source = context.createBufferSource();
+    source.buffer = buffer;
+    source.connect(context.destination);
+    source.onended = () => { pause(); show(0); };
+    start = context.currentTime - offset;
+    source.start(0, offset);
+    button.textContent = "一時停止";
+    function tick() {
+      show(Math.min(buffer.duration, context.currentTime - start));
+      frame = requestAnimationFrame(tick);
+    }
+    tick();
+  }
+  button.onclick = async () => {
+    if (source) return pause();
+    try {
+      await context.resume();
+      startAt(Number(seek.value));
+      statusLine.textContent = "";
+    } catch {
+      pause();
+      statusLine.textContent = "再生できません。ブラウザーの音声設定をご確認ください。";
+    }
+  };
+  seek.oninput = () => {
+    const offset = Number(seek.value);
+    if (source) startAt(offset);
+    else show(offset);
+  };
+
+  // Only display fixed labels, known result keys, array indexes and byte counts.
+  // Never log or render raw keys, string values, tool arguments or error messages.
+  const reports = new Map([["tool-result", "未受信"], ["toolResponseMetadata", "未受信"],
+    ["toolOutput", "未受信"]]);
+  let audioState = "音声なし", initialized = false, expectedBytes = 0;
+  let expectedHash = "", receivedChars = null, integrity = "未検証";
+  let originalBytes = 0, wireBytes = 0, wireHash = "", wireFormat = "WAV";
+  function report() {
+    const size = wireBytes || expectedBytes;
+    document.querySelector("pre").textContent = [
+      "MCP 初期化応答：" + (initialized ? "あり" : "未受信"),
+      "生成時のサイズ：" + ((originalBytes || expectedBytes) ? (originalBytes || expectedBytes) + " バイト" : "情報なし"),
+      "送信時のサイズ：" + (size ? wireFormat + " · " + size + " バイト" : "情報なし"),
+      "Base64 受信：" + (receivedChars ?? "未受信") +
+        (size ? " / 期待値 " + 4 * Math.ceil(size / 3) + " 文字" : ""),
+      "整合性：" + integrity,
+      "音声：" + audioState,
+      ...Array.from(reports, ([label, info]) => label + "：" + info)
+    ].join("\n");
+  }
+  const wrappers = ["_meta", "meta", "metadata", "structuredContent", "structured_content", "content",
+    "result", "toolResult", "tool_result", "mcp_tool_result", "call_tool_result",
+    "mcpToolResult", "callToolResult", "toolResponseMetadata", "toolOutput", "output", "audio", "data",
+    "tool_response_metadata", "tool_output", "resultMetadata", "result_metadata"];
+  function inspectResult(root, label) {
+    const paths = [], clips = new Map(), seen = new Set();
+    function visit(value, path, depth) {
+      if (depth > 7 || seen.size >= 64) return;
+      if (typeof value === "string" && value.length <= 8000000 && /^\s*\{/.test(value)) {
+        try { value = JSON.parse(value); } catch { return; }
+        paths.push(path + " (JSON)");
+      }
+      if (!value || typeof value !== "object" || seen.has(value)) return;
+      seen.add(value);
+      if (Array.isArray(value)) {
+        value.slice(0, 16).forEach((item, i) => visit(item, path + "[" + i + "]", depth + 1));
+        return;
+      }
+      if (value.isError === true) { paths.push(path + ".isError"); return; }
+      if (Number.isSafeInteger(value.original_wav_bytes) && value.original_wav_bytes > 0) {
+        originalBytes = value.original_wav_bytes;
+      }
+      if (Number.isSafeInteger(value.audio_bytes) && value.audio_bytes > 0) {
+        expectedBytes = value.audio_bytes;
+        paths.push(path + ".audio_bytes");
+      }
+      if (typeof value.wav_sha256 === "string" && /^[a-f0-9]{16}$/.test(value.wav_sha256)) {
+        expectedHash = value.wav_sha256;
+      }
+      if (Number.isSafeInteger(value.wire_bytes) && value.wire_bytes > 0) {
+        wireBytes = value.wire_bytes;
+        wireFormat = value.wire_format === "flac" ? "FLAC" : "WAV";
+      }
+      if (typeof value.wire_sha256 === "string" && /^[a-f0-9]{16}$/.test(value.wire_sha256)) {
+        wireHash = value.wire_sha256;
+      }
+      const add = (key, data) => {
+        paths.push(path + "." + key);
+        if (typeof data === "string" && data && !clips.has(data)) clips.set(data, path + "." + key);
+      };
+      for (const key of ["audioBase64", "audio_base64"]) {
+        if (Object.hasOwn(value, key)) add(key, value[key]);
+      }
+      const parts = value.audioBase64Parts;
+      if (Array.isArray(parts)) {
+        paths.push(path + ".audioBase64Parts [" + parts.length + "]");
+        if (parts.length && parts.length <= 1024 &&
+            parts.every(part => typeof part === "string" && part.length <= 8192)) {
+          add("audioBase64Parts", parts.join(""));
+        } else if (!buffer && !currentData) {
+          const size = wireBytes || expectedBytes;
+          const count = Math.ceil(4 * Math.ceil(size / 3) / 8192);
+          audioState = count && count !== parts.length
+            ? "分割数不一致（受信 " + parts.length + " / 期待値 " + count + "）"
+            : "分割データの形式不正";
+          statusLine.textContent = "音声データが不完全です。受信診断をご確認ください。";
+        }
+      }
+      if (value.type === "audio") {
+        paths.push(path + " (audio)");
+        if (["audio/wav", "audio/x-wav"].includes(value.mimeType ?? value.mime_type) ||
+            (typeof value.data === "string" && value.data.startsWith("UklGR"))) {
+          add("data", value.data);
+        }
+      } else if (value.type === "text") {
+        paths.push(path + " (text)");
+      }
+      for (const key of wrappers) {
+        if (!Object.hasOwn(value, key) || (key === "data" && typeof value.data === "string")) continue;
+        const child = value[key];
+        const shape = Array.isArray(child) ? "[" + child.length + "]" :
+          child === null ? "null" : typeof child === "object" ?
+          "{" + Object.keys(child).length + "}" : typeof child;
+        paths.push(path + "." + key + " " + shape);
+        visit(value[key], path + "." + key, depth + 1);
+      }
+    }
+    visit(root, "$", 0);
+    const summary = root === null ? "null" : typeof root === "object" ?
+      "キー数 " + Object.keys(root).length : typeof root;
+    reports.set(label, summary + " · " + (paths.slice(0, 18).join(" / ") || "既知の項目なし")
+      + (paths.length > 18 ? " …" : "") + (clips.size ? "（音声あり）" : "（音声なし）"));
+    report();
+    return clips;
+  }
+
+  // Keep the Base64 decoder's working set bounded even on older WebKit versions.
+  function decodeBase64(text) {
+    const clean = text.trim().replace(/^data:audio\/(?:x-)?wav;base64,/i, "")
+      .replace(/[\t\n\r ]/g, "").replace(/-/g, "+").replace(/_/g, "/");
+    receivedChars = clean.length;
+    const unpadded = clean.replace(/={1,2}$/, "");
+    if (!unpadded.length || /[^A-Za-z0-9+/]/.test(unpadded) ||
+        unpadded.length % 4 === 1 || (clean !== unpadded && clean.length % 4)) {
+      throw new Error("形式不正");
+    }
+    const size = Math.floor(unpadded.length * 3 / 4);
+    const expected = wireBytes || expectedBytes;
+    if (expected && size !== expected) throw new Error("サイズ不一致");
+    const bytes = new Uint8Array(size);
+    for (let i = 0, offset = 0; i < clean.length; i += 8192) {
+      const block = atob(clean.slice(i, i + 8192));
+      for (let j = 0; j < block.length; j++) bytes[offset++] = block.charCodeAt(j);
+    }
+    return bytes;
+  }
+
+  // Ignore duplicate or late updates from the other bridge.
+  let revision = 0;
+  async function receive(result, label) {
+    const clips = inspectResult(result, label);
+    if (buffer) return;
+    if (!clips.size) {
+      if (!currentData && audioState === "音声なし") statusLine.textContent = result?.isError ?
+        "音声を生成できませんでした。" : "音声を受け取れませんでした。受信診断をご確認ください。";
+      return;
+    }
+    if (clips.has(currentData)) return;
+    const request = ++revision;
+    for (const [data, path] of clips) {
+      currentData = data;
+      let stage = "Base64 変換失敗";
+      integrity = "未検証";
+      try {
+        const bytes = decodeBase64(data);
+        const info = label + " " + path + " · " + bytes.byteLength + " バイト";
+        const hash = wireHash || (wireFormat === "WAV" ? expectedHash : "");
+        if (hash && window.crypto?.subtle) {
+          stage = info + " · ハッシュ計算失敗";
+          const digest = await crypto.subtle.digest("SHA-256", bytes);
+          if (request !== revision) return;
+          const prefix = Array.from(new Uint8Array(digest, 0, 8),
+            b => b.toString(16).padStart(2, "0")).join("");
+          if (prefix !== hash) {
+            integrity = "ハッシュ不一致";
+            audioState = info + " · データ破損";
+            continue;
+          }
+          integrity = "ハッシュ一致";
+        } else if (expectedBytes) {
+          integrity = "サイズ一致（ハッシュ未検証）";
+        }
+        stage = info + " · デコード失敗";
+        audioState = info + " · デコード中";
+        report();
+        context ??= new AudioContext();
+        const decoded = await context.decodeAudioData(bytes.buffer);
+        if (request !== revision) return;
+        pause();
+        buffer = decoded;
+        currentData = null;
+        seek.max = buffer.duration;
+        show(0);
+        statusLine.textContent = "";
+        button.disabled = seek.disabled = false;
+        audioState = info + " · デコード成功";
+        report();
+        return;
+      } catch (error) {
+        if (request !== revision) return;
+        audioState = ["形式不正", "サイズ不一致"].includes(error.message)
+          ? "Base64 " + error.message : stage;
+      }
+    }
+    currentData = null;
+    report();
+    if (!buffer) statusLine.textContent = "この画面では音声を読み込めませんでした。";
+  }
+
+  // MCP Apps bridge. The host may send tool-input; deliberately ignore it.
+  function send(message) { parent.postMessage({jsonrpc: "2.0", ...message}, "*"); }
+  window.addEventListener("message", event => {
+    if (event.source !== parent || event.data?.jsonrpc !== "2.0") return;
+    const message = event.data;
+    if (message.id === 1 && message.result) {
+      initialized = true;
+      report();
+      send({method: "ui/notifications/initialized", params: {}});
+    } else if (message.method === "ui/notifications/tool-result") {
+      receive(message.params, "tool-result");
+      // Some clients update their globals without sending a separate set_globals event.
+      inspectGlobals();
+    }
+  });
+  send({id: 1, method: "ui/initialize", params: {
+    protocolVersion: "2026-01-26",
+    appInfo: {name: "thai-dialogue-player", version: "1.5.0"},
+    appCapabilities: {availableDisplayModes: ["inline"]}
+  }});
+
+  // ChatGPT compatibility bridge, including restored conversations.
+  function fromChatGPT(globals) {
+    for (const key of ["toolResponseMetadata", "toolOutput"]) {
+      if (globals?.[key] != null) receive(globals[key], key);
+    }
+  }
+  function inspectGlobals() {
+    if (!currentData && !buffer) fromChatGPT(window.openai);
+  }
+  window.addEventListener("openai:set_globals", event => {
+    fromChatGPT(event.detail?.globals);
+    inspectGlobals();
+  });
+  // Read only the current frame's bridge. No network request, tool call or audio cache.
+  document.querySelector("details").addEventListener("toggle", inspectGlobals);
+  window.addEventListener("pageshow", inspectGlobals);
+  report();
+  fromChatGPT(window.openai);
+  new ResizeObserver(() => {
+    if (initialized) send({method: "ui/notifications/size-changed",
+      params: {height: document.body.offsetHeight}});
+  }).observe(document.body);
+  window.addEventListener("pagehide", () => { pause(); context?.close(); });
+</script>
+</html>

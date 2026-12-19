@@ -15,6 +15,7 @@ from mcp.client.stdio import stdio_client
 async def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--provider", choices=["wayu", "vachana", "gemini"], default="wayu")
+    parser.add_argument("--save-files", action="store_true", help="Save WAV and transcript JSON")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     parameters = StdioServerParameters(
@@ -24,6 +25,7 @@ async def main():
     )
     request = json.loads((root / "examples/cafe.json").read_text(encoding="utf-8"))
     request["provider"] = args.provider
+    request["save_files"] = args.save_files
     async with (
         stdio_client(parameters) as (read, write),
         ClientSession(read, write, read_timeout_seconds=timedelta(minutes=5)) as client,
