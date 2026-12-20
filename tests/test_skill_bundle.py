@@ -28,15 +28,20 @@ class SkillBundleTest(unittest.TestCase):
         self.root = Path(directory.name)
 
     def test_release_is_reproducible_and_self_contained(self):
-        # 同じ原本とコミットから出力先を変えても、同一のZIPと正しいチェックサムが得られることを確認する。
+        # 配布時はGitHub Actionsが、ZIPの作成に使ったリポジトリのコミットIDを revision に渡す。
+        # ここでは実在するコミットを必要としないため、同じ形式の40桁のテスト値を使う。
         revision = "ab" * 20
         first, second = [
             builder.build(self.root / folder / "language-drill-skills.zip", revision=revision)
             for folder in ("one", "two")
         ]
+        # one と two に出力したZIP全体をバイト単位で比較し、出力先によって中身が変わらないことを確認する。
         self.assertEqual(first.read_bytes(), second.read_bytes())
+        # digest は、テスト側で1つ目のZIP全体から計算したSHA-256を16進数で表した文字列。
+        # 2つのZIPは直前に一致を確認したので、両方の照合に同じ値を使える。
         digest = hashlib.sha256(first.read_bytes()).hexdigest()
         for path in (first, second):
+            # 各ZIPの隣に生成された .zip.sha256 の全文を、digest・空白2個・ZIP名・改行と照合する。
             self.assertEqual(
                 path.with_suffix(".zip.sha256").read_text(), f"{digest}  {path.name}\n"
             )
@@ -48,23 +53,33 @@ class SkillBundleTest(unittest.TestCase):
             "language-drill-manage-connection",
         }
         with zipfile.ZipFile(first) as archive:
+            # testzip() は各ファイルのヘッダーとCRCを検査し、破損があれば最初の該当ファイル名を返す。
+            # すべて正常な場合の戻り値 None を期待する。
             self.assertIsNone(archive.testzip())
+            # 各パスが配布フォルダで始まり、親ディレクトリへ移動する「..」を含まないことを確認する。
             for name in archive.namelist():
                 self.assertTrue(name.startswith("language-drill-skills/"))
                 self.assertNotIn("..", Path(name).parts)
+            # 配布フォルダ直下の名前を集合にして、予定した3つのSKILLに過不足がないか調べる。
             self.assertEqual({Path(n).parts[1] for n in archive.namelist()}, names)
+            # 実際の導入先には触れず、一時フォルダの extracted に展開して、利用者が受け取るファイルを検査する。
             archive.extractall(self.root / "extracted")
 
-        # 単独で導入できるよう、各SKILL内にMCPのコミットID、参照資料、必要な補助スクリプトが揃うことを確認する。
+        # 各SKILLのフォルダを単独で取り出しても必要なファイルが揃うか、3つを個別に調べる。
         for name in names:
             skill = self.root / "extracted/language-drill-skills" / name
+            # フォルダ名と SKILL.md に記載された名前が一致することを確認する。
             self.assertIn(f"name: {name}\n", (skill / "SKILL.md").read_text())
+            # 新規セットアップでは、この記録を使ってSKILLと同じコミットのMCP本体を取得する。
+            # 3つのSKILLすべてに、ビルド時に渡したIDが改行付きで記録されていることを確認する。
             self.assertEqual((skill / "references/mcp-commit.txt").read_text(), revision + "\n")
+            # Markdownの相対リンクが、他のSKILLや元のリポジトリに頼らず、このSKILL内の実ファイルを指すか調べる。
             for doc in skill.rglob("*.md"):
                 for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", doc.read_text()):
                     if "://" not in link:
                         target = (doc.parent / link).resolve()
                         self.assertTrue(target.is_relative_to(skill.resolve()) and target.is_file())
+            # セットアップ用と接続管理用には、学習用には不要な診断・トンネル設定・キー準備のスクリプトが必要。
             if name != "language-drill-practice":
                 for script in (
                     "check_mcp",
@@ -75,7 +90,9 @@ class SkillBundleTest(unittest.TestCase):
                     self.assertTrue((skill / f"scripts/{script}.py").is_file())
 
     def test_local_build_does_not_claim_a_release_revision(self):
-        # コミット未指定の開発用ZIPで、導入するMCPの版が誤って固定されるのを防ぐ。
+        # 開発者が手元で編集中のSKILLを試すため、--revision を付けずにZIPを作る場合を再現する。
+        # 未コミットの変更を含むことがあり、現在のGitのコミットIDが作業内容と一致するとは限らない。
+        # 新規導入時に誤った版のMCPを取得しないよう、どのSKILLにも mcp-commit.txt がないことを確認する。
         with zipfile.ZipFile(builder.build(self.root / "local.zip")) as archive:
             self.assertFalse(any(n.endswith("mcp-commit.txt") for n in archive.namelist()))
 

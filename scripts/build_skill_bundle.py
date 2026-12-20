@@ -53,7 +53,10 @@ def build(output: Path = OUTPUT, *, revision: str | None = None) -> Path:
     """Build the skill ZIP and its SHA-256 checksum file.
 
     機能要件
-        ZIPとSHA-256照合用ファイルを生成し、ZIPのパスを返す。コミットIDは指定時のみ各SKILLに同梱する。
+        ZIPとSHA-256照合用ファイルを生成し、ZIPのパスを返す。
+        配布時はGitHub Actionsが渡すコミットID（revision）を各SKILLの references/mcp-commit.txt に記録する。
+        新規セットアップではこのIDを使い、SKILLと同じコミットのMCP本体を取得する。
+        開発者が手元で revision を省略してビルドした場合、このファイルは作らない。
 
     非機能要件
         同じ環境と入力で同一のZIPを再現できるよう、格納順・日時・ファイル権限を固定する。
