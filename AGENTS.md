@@ -53,4 +53,4 @@ SKILL選択・音声表示は別途実機で検証する。実施済みと未確
   検証済みのZIPと `.zip.sha256` をGitHub Releasesに添付する。リリースは手動で先に作成しない。
 - 初回の公開後、最新版とタグ固定の両方でZIPを取得し、同じタグのチェックサムを
   `shasum -a 256 -c language-drill-skills.zip.sha256` で確認する。
-  `references/mcp-commit.txt` とタグのコミットの一致を確認し、両READMEの移行前の案内を外す。
+  `references/mcp-commit.txt` とタグのコミットの一致を確認する。
