@@ -8,11 +8,16 @@ import unittest
 import zipfile
 from pathlib import Path
 
+# パッケージのインストールや sys.path の変更なしで、配布時と同じスクリプトを標準ライブラリだけでテストする。
+# 実行時の作業ディレクトリに依存しないよう、このファイルの2階層上をリポジトリのルートとする。
 ROOT = Path(__file__).resolve().parents[1]
+# モジュール名とファイルの絶対パスから、読み込み方法を定義する。
 spec = importlib.util.spec_from_file_location(
     "build_skill_bundle", ROOT / "scripts/build_skill_bundle.py"
 )
+# この時点ではスクリプトを実行せず、定義を受け取るモジュールを作る。
 builder = importlib.util.module_from_spec(spec)
+# モジュール内でスクリプトを実行し、CLIの引数処理を起動せずに builder.build() を呼べるようにする。
 spec.loader.exec_module(builder)
 
 
