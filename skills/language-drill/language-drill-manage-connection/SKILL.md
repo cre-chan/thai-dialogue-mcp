@@ -1,6 +1,6 @@
 ---
 name: language-drill-manage-connection
-description: Thai Dialogue MCPのstdio接続・キー・モデルの状態確認、変更、起動・停止・切断・削除を扱う。新規導入はlanguage-drill-setup、学習はlanguage-drill-practiceを使う。
+description: Thai Dialogue MCPの本体のバージョン確認・承認後の更新、stdio接続・キー・モデルの状態確認、変更、起動・停止・切断・削除を扱う。新規導入はlanguage-drill-setup、学習はlanguage-drill-practiceを使う。
 ---
 
 # 接続とライフサイクル管理
@@ -12,6 +12,9 @@ description: Thai Dialogue MCPのstdio接続・キー・モデルの状態確認
 
 - 対象Mac・接続名・stdio起動引数・provider・プロファイル・runtime aliasを特定する。
   同名の接続が複数あり対象が不明な場合だけ確認する。Macの実行権限とMCPの利用権限を区別する。
+- MCP本体のバージョンを確認するときは、[接続管理](../references/operations.md) の「MCP本体のバージョンを確認する」に従う。
+  確認と適用を分け、提示した新バージョンへの明示的な承認がある場合だけ上書きする。
+  SKILLも必要な場合は両方を提案し、SKILL自体の更新はその端末で別に行う。
 - 状態確認では音声生成・モデル取得・設定変更をしない。CLIのJSONはAI内部の解析にだけ使う。
   ユーザーへのコマンドは通常表示とし、「停止済み」「接続準備が未完了」など日本語で結果を伝える。
 - 既存資源を再利用し、MCPはstdioを維持する。Mac内で直接使う場合はTunnelを必須にしない。
