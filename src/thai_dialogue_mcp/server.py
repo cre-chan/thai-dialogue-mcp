@@ -17,9 +17,11 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import AudioContent, CallToolResult, TextContent, ToolAnnotations
 from pydantic import Field, StrictBool, ValidationError
 
+from . import PROBING, ROOT, STARTED, installation_id, installation_lock
 from .audio import DialogueRequest, Turn
 from .catalog import CATALOG, Provider
 from .providers import ProviderError, ProviderPool, module_installed
+from .updater import Updater, safe_call
 
 INSTRUCTIONS = """Create Thai dialogues with synthesize_thai_dialogue.
 You (dots/ChatGPT) write the script; no separate text-generation API is needed.
@@ -85,6 +87,14 @@ def player_payload(wav: bytes) -> tuple[str, bytes]:
 
 class DialogueServer(FastMCP):
     async def call_tool(self, name, arguments):
+        allowed = {
+            "check_for_updates": {"skill_revision"},
+            "update_mcp": {
+                "approved_version", "approved_commit", "confirmed", "prepared_skill_revision"
+            },
+        }
+        if name in allowed and set(arguments or {}) - allowed[name]:
+            return text_result({"error": "invalid_request"}, error=True)
         # FastMCP can include the entire input script in a validation error.
         try:
             return await super().call_tool(name, arguments)
@@ -97,6 +107,43 @@ class DialogueServer(FastMCP):
             )
 
 
+def register_updates(mcp, generation_lock, provider):
+    updater = Updater(ROOT, provider)
+    if not PROBING and STARTED is not None:
+        with installation_lock(ROOT, exclusive=False):
+            if STARTED != installation_id() or updater.pending.exists():
+                raise RuntimeError("Installation changed during startup. Try again.")
+
+    @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
+    async def check_for_updates(skill_revision: str) -> dict:
+        """Check the official stable release using the SKILL's mcp-commit.txt. No files written."""
+        return await asyncio.to_thread(safe_call, updater.check, skill_revision)
+
+    @mcp.tool(
+        annotations=ToolAnnotations(
+            readOnlyHint=False, destructiveHint=True, idempotentHint=False, openWorldHint=True
+        )
+    )
+    async def update_mcp(
+        approved_version: str,
+        approved_commit: str,
+        confirmed: StrictBool,
+        prepared_skill_revision: str | None = None,
+    ) -> dict:
+        """Overwrite this installation only after explicit user approval of the exact offer.
+
+        For a joint update, first verify the SKILL ZIP and permissions on the client.
+        Pass its mcp-commit.txt as prepared_skill_revision. Never infer consent.
+        """
+        if generation_lock.locked():
+            return {"status": "held", "reason": "busy"}
+        async with generation_lock:
+            return await asyncio.to_thread(
+                safe_call, updater.apply, approved_version, approved_commit, confirmed,
+                prepared_skill_revision,
+            )
+
+
 def create_server(
     *,
     renderer=None,
@@ -105,6 +152,7 @@ def create_server(
     offline: bool = False,
     host: str = "127.0.0.1",
     port: int = 3000,
+    enable_updates: bool = False,
 ) -> FastMCP:
     mcp = DialogueServer(
         "Thai Dialogue Audio",
@@ -207,8 +255,12 @@ def create_server(
             voice_b=voice_b,
         )
         async with generation_lock:
+            def render():
+                with installation_lock(ROOT, exclusive=False):
+                    return engine.render(request)
+
             try:
-                result = await asyncio.to_thread(engine.render, request)
+                result = await asyncio.to_thread(render)
             except ProviderError as exc:
                 return text_result(
                     {"error": exc.code, "provider": request.provider, "message": str(exc)},
@@ -326,6 +378,8 @@ def create_server(
                 response.content.append(AudioContent(type="audio", mimeType="audio/wav", data=encoded))
             return response
 
+    if enable_updates:
+        register_updates(mcp, generation_lock, default_provider)
     return mcp
 
 
@@ -352,7 +406,11 @@ def main() -> None:
         print(f"Ready: {args.provider}")
         return
     create_server(
-        default_provider=args.provider, offline=args.offline, host=args.host, port=args.port
+        default_provider=args.provider,
+        offline=args.offline,
+        host=args.host,
+        port=args.port,
+        enable_updates=args.transport == "stdio",
     ).run(transport=args.transport)
 
 
