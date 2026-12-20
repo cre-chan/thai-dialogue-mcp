@@ -1,4 +1,4 @@
-// Optional integration test: node --test tests/player.cjs with Playwright and Chromium.
+// PlaywrightとChromiumを用意し、node --test tests/player.cjs でブラウザーテストを実行する。
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
@@ -8,7 +8,7 @@ const { chromium } = require("playwright");
 
 const html = readFileSync(__dirname + "/../src/thai_dialogue_mcp/player.html", "utf8");
 
-// A two-second PCM clip generated entirely in memory.
+// 既定では2秒のモノラルPCMをメモリ上で作る。音声ファイルや実際の音声モデルは使わない。
 function clip(sampleRate = 16000, size = sampleRate * 2 * 2) {
   const wav = Buffer.alloc(44 + size);
   wav.write("RIFF");
@@ -35,12 +35,15 @@ before(async () => {
 });
 after(() => browser?.close());
 
+// テスト用の親画面からカードに初期化応答とツール結果を送る。cardを差し替えると、
+// 以前のHTMLをキャッシュしているクライアントに新しいMCPの応答が届く状況を再現できる。
 async function mount(t, result, initialGlobals, card = html) {
   const page = await browser.newPage();
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
+  // 親画面はテスト内で返す。それ以外の通信要求や画面内の例外が1件でもあれば失敗とする。
   await page.route("**/*", route => {
     errors.push("unexpected network request");
     return route.abort();
@@ -89,14 +92,15 @@ test("listen without network, disk-backed audio, or a visible script", async t =
   assert.equal(await seek.inputValue(), "0");
 });
 
-// Opt in with a Python interpreter containing the test dependencies and soundfile.
-// Read the exact v1.5 card from Git, without maintaining a second copy of the player.
+// THAI_TEST_PYTHONにpytest・soundfileなどを導入済みのPythonを指定した場合に実行する。
+// v1.5のHTMLを当時のコミットから直接読み、現行のHTMLでは検出できない互換性の問題を調べる。
 test("cached v1.5 plays the current MCP's FLAC response", {
   skip: !process.env.THAI_TEST_PYTHON
 }, async t => {
   const legacy = execFileSync("git", [
     "show", "40daac3d37fd93924b9370c91e31632f0133ba2d:src/thai_dialogue_mcp/player.html"
   ], { cwd: __dirname, encoding: "utf8" });
+  // 現行MCPに1発話12秒のテスト音声を2つ渡し、WAVが圧縮対象になる長さでFLAC応答を作る。
   const output = execFileSync(process.env.THAI_TEST_PYTHON, ["-c", `
 import asyncio, sys
 sys.path.insert(0, "../src")
@@ -113,6 +117,8 @@ async def run():
 
 asyncio.run(run())
 `], { cwd: __dirname, encoding: "utf8", maxBuffer: 2 * 1024 * 1024 });
+  // v1.5の診断欄にハッシュ一致とデコード成功が出て、再生操作後に再生位置が0.1秒を超えれば合格。
+  // 出力機器から人に音が聞こえるか、実際のChatGPTでカードが切り替わるかは対象外。
   const frame = await mount(t, JSON.parse(output), null, legacy);
   assert.match(await frame.locator("summary").innerText(), /v1\.5/);
   const report = frame.locator("pre");
@@ -155,6 +161,7 @@ const cases = [
 ];
 
 test("desktop toolOutput with a truncated middle reports the missing parts", async t => {
+  // 全147断片の中央21個を省略表示1個に置き換え、受信数が127個になる事例を再現する。
   const parts = clip(24000, 902924 - 44).match(/.{1,8192}/g);
   assert.equal(parts.length, 147);
   parts.splice(63, 21, parts[63] + "... SECRET chars truncated ..." + parts[83]);
@@ -167,6 +174,7 @@ test("desktop toolOutput with a truncated middle reports the missing parts", asy
   assert.ok(await frame.getByRole("button").isDisabled());
 });
 
+// 末尾欠落、先頭の形式不正、長さを保った1文字の変更を区別し、完全な音声だけ再生を許可する。
 for (const scenario of ["intact", "truncated", "replaced", "corrupt"]) {
   test("902924-byte multipart WAV: " + scenario, async t => {
     const encoded = clip(24000, 902924 - 44);

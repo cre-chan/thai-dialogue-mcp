@@ -152,4 +152,4 @@ ChatGPTのPluginsでカスタムMCPを追加し、接続Tunnelと実際のIDを�
 
 再生カードの更新後は、同じ接続の `list_tts_providers` が返す `player_uri` の
 `player-` に続く先頭12文字と、新規生成したカードの「受信診断」の識別子を照合する。
-一致しない場合は[接続管理](operations.md) の「再生カードの版を照合する」に従う。
+一致しない場合は[接続管理](operations.md) の「再生カードのバージョンを確認する」に従う。
