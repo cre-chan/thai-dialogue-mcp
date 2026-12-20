@@ -1,4 +1,9 @@
-"""Exercise release packaging with the standard library alone."""
+"""標準ライブラリだけで、互換性一覧の記載と配布ZIPの内容を検査する。
+
+CompatibilityTest は公開するデータの形式と矛盾を検出する。実際のSKILLが特定のMCPで
+動くかどうかは、リリースごとに手順・ツールの引数・応答を照合して別途確認する。
+SkillBundleTest は同じ入力から同じZIPを作れることと、展開後に必要なファイルを確認する。
+"""
 
 import hashlib
 import importlib.util
@@ -23,26 +28,53 @@ spec.loader.exec_module(builder)
 
 
 class CompatibilityTest(unittest.TestCase):
-    def test_compatibility_has_unambiguous_release_pairs(self):
+    """実際に公開する compatibility.json を、SKILLと本体の組み合わせごとに調べる。"""
+
+    # 安定リリースの vX.Y.Z 形式。v0.1.0 は有効だが、v01.0.0 や v1.0.0-rc1 は対象外。
+    TAG = r"^v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z"
+
+    def setUp(self):
+        """辞書への変換で重複キーが失われる前に、全階層のキーを検査する。"""
+
         def unique(pairs):
+            # 通常のjson.loadsでは後の値が前の値を上書きし、同じSKILLの記録が消えてしまう。
             self.assertEqual(len(pairs), len(dict(pairs)), "同じキーを重複して定義できません")
             return dict(pairs)
 
-        data = json.loads((ROOT / "compatibility.json").read_text(), object_pairs_hook=unique)
-        self.assertIsInstance(data, dict)
-        self.assertTrue(data)
-        tag = r"^v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z"
-        for skill, row in data.items():
-            self.assertRegex(skill, tag)
-            self.assertEqual(set(row), {"compatible", "incompatible"})
-            # 同じ本体が両方に含まれると、更新してよいか判定できない。
-            seen = set()
-            for releases in row.values():
-                self.assertIsInstance(releases, list)
-                for version in releases:
-                    self.assertRegex(version, tag)
-                    self.assertNotIn(version, seen)
-                    seen.add(version)
+        text = (ROOT / "compatibility.json").read_text(encoding="utf-8")
+        self.data = json.loads(text, object_pairs_hook=unique)
+        self.assertIsInstance(self.data, dict)
+        # 空の一覧だと、下のループで1件も確認せずに成功してしまう。
+        self.assertTrue(self.data, "少なくとも1つのSKILLを記録してください")
+
+    def test_compatibility_rows_use_release_tags_and_two_lists(self):
+        """SKILLのタグごとに、互換・非互換の両方を本体タグの配列で記録しているか確認する。"""
+        for skill, row in self.data.items():
+            with self.subTest(skill=skill):
+                self.assertRegex(skill, self.TAG)
+                self.assertIsInstance(row, dict)
+                # 確認例がない分類も空配列で表す。キーの書き忘れや綴り間違いは許容しない。
+                self.assertEqual(set(row), {"compatible", "incompatible"})
+                for releases in row.values():
+                    self.assertIsInstance(releases, list)
+                    for version in releases:
+                        # 後から公開された本体も登録できるため、SKILLと同じタグである必要はない。
+                        self.assertRegex(version, self.TAG)
+
+    def test_each_skill_mcp_pair_has_only_one_result(self):
+        """同じ組み合わせの重複記載と、互換・非互換への二重登録を検出する。
+
+        未確認の組み合わせは両方の配列から省く。すべての組み合わせの記載は要求しない。
+        """
+        for skill, row in self.data.items():
+            with self.subTest(skill=skill):
+                # 同じ本体が複数のSKILLと互換になることはあるので、行ごとに記録をリセットする。
+                seen = set()
+                # 2つの配列でseenを共有することで、配列内の重複と配列間の矛盾を両方検出する。
+                for releases in row.values():
+                    for version in releases:
+                        self.assertNotIn(version, seen, f"{skill} と本体 {version} の判定が重複")
+                        seen.add(version)
 
 
 class SkillBundleTest(unittest.TestCase):
@@ -52,6 +84,7 @@ class SkillBundleTest(unittest.TestCase):
         self.root = Path(directory.name)
 
     def test_release_is_reproducible_and_self_contained(self):
+        """配布ZIPの再現性、チェックサム、各SKILL内のコミット記録と参照先を確認する。"""
         # 配布時はGitHub Actionsが、ZIPの作成に使ったリポジトリのコミットIDを revision に渡す。
         # ここでは実在するコミットを必要としないため、同じ形式の40桁のテスト値を使う。
         revision = "ab" * 20
@@ -114,6 +147,7 @@ class SkillBundleTest(unittest.TestCase):
                     self.assertTrue((skill / f"scripts/{script}.py").is_file())
 
     def test_local_build_does_not_claim_a_release_revision(self):
+        """開発用ZIPを特定リリースのSKILLと誤認させる記録がないことを確認する。"""
         # 開発者が手元で編集中のSKILLを試すため、--revision を付けずにZIPを作る場合を再現する。
         # 未コミットの変更を含むことがあり、現在のGitのコミットIDが作業内容と一致するとは限らない。
         # 配布元のコミットを誤認しないよう、どのSKILLにも mcp-commit.txt がないことを確認する。
@@ -121,6 +155,7 @@ class SkillBundleTest(unittest.TestCase):
             self.assertFalse(any(n.endswith("mcp-commit.txt") for n in archive.namelist()))
 
     def test_invalid_revision_writes_nothing(self):
+        """不正なコミットIDを、ZIPやチェックサムを書き込む前に拒否することを確認する。"""
         # 不正な形式のコミットIDを拒否し、誤配布につながるZIPやチェックサムを残さないことを確認する。
         for value in ("", "main", "a" * 39, "a" * 40 + "\n"):
             with self.assertRaises(ValueError):
