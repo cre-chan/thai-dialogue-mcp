@@ -56,7 +56,7 @@ def build(output: Path = OUTPUT, *, revision: str | None = None) -> Path:
         ZIPとSHA-256照合用ファイルを生成し、ZIPのパスを返す。
         配布時はGitHub Actionsが渡すコミットID（revision）を各SKILLの references/mcp-commit.txt に記録する。
         新規セットアップではこのIDを使い、SKILLと同じコミットのMCP本体を取得する。
-        開発者が手元で revision を省略してビルドした場合、各SKILLの references/mcp-commit.txt は作らない。
+        開発者が手元で revision を省略してビルドした場合、ZIPに mcp-commit.txt を含めない。
 
     非機能要件
         同じ環境と入力で同一のZIPを再現できるよう、格納順・日時・ファイル権限を固定する。
