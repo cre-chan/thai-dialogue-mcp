@@ -2,6 +2,7 @@
 
 import hashlib
 import importlib.util
+import json
 import re
 import tempfile
 import unittest
@@ -19,6 +20,29 @@ spec = importlib.util.spec_from_file_location(
 builder = importlib.util.module_from_spec(spec)
 # モジュール内でスクリプトを実行し、CLIの引数処理を起動せずに builder.build() を呼べるようにする。
 spec.loader.exec_module(builder)
+
+
+class CompatibilityTest(unittest.TestCase):
+    def test_compatibility_has_unambiguous_release_pairs(self):
+        def unique(pairs):
+            self.assertEqual(len(pairs), len(dict(pairs)), "同じキーを重複して定義できません")
+            return dict(pairs)
+
+        data = json.loads((ROOT / "compatibility.json").read_text(), object_pairs_hook=unique)
+        self.assertIsInstance(data, dict)
+        self.assertTrue(data)
+        tag = r"^v(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}\Z"
+        for skill, row in data.items():
+            self.assertRegex(skill, tag)
+            self.assertEqual(set(row), {"compatible", "incompatible"})
+            # 同じ本体が両方に含まれると、更新してよいか判定できない。
+            seen = set()
+            for releases in row.values():
+                self.assertIsInstance(releases, list)
+                for version in releases:
+                    self.assertRegex(version, tag)
+                    self.assertNotIn(version, seen)
+                    seen.add(version)
 
 
 class SkillBundleTest(unittest.TestCase):
@@ -70,7 +94,7 @@ class SkillBundleTest(unittest.TestCase):
             skill = self.root / "extracted/language-drill-skills" / name
             # フォルダ名と SKILL.md に記載された名前が一致することを確認する。
             self.assertIn(f"name: {name}\n", (skill / "SKILL.md").read_text())
-            # 新規セットアップでは、この記録を使ってSKILLと同じコミットのMCP本体を取得する。
+            # この記録で配布元のSKILLを識別し、互換性一覧を参照する。
             # 3つのSKILLすべてに、ビルド時に渡したIDが改行付きで記録されていることを確認する。
             self.assertEqual((skill / "references/mcp-commit.txt").read_text(), revision + "\n")
             # Markdownの相対リンクが、他のSKILLや元のリポジトリに頼らず、このSKILL内の実ファイルを指すか調べる。
@@ -92,7 +116,7 @@ class SkillBundleTest(unittest.TestCase):
     def test_local_build_does_not_claim_a_release_revision(self):
         # 開発者が手元で編集中のSKILLを試すため、--revision を付けずにZIPを作る場合を再現する。
         # 未コミットの変更を含むことがあり、現在のGitのコミットIDが作業内容と一致するとは限らない。
-        # 新規導入時に誤った版のMCPを取得しないよう、どのSKILLにも mcp-commit.txt がないことを確認する。
+        # 配布元のコミットを誤認しないよう、どのSKILLにも mcp-commit.txt がないことを確認する。
         with zipfile.ZipFile(builder.build(self.root / "local.zip")) as archive:
             self.assertFalse(any(n.endswith("mcp-commit.txt") for n in archive.namelist()))
 

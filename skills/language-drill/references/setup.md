@@ -28,23 +28,24 @@ uv、Git、対象MCP、希望モデルの準備状況、登録済みサーバー
 Tunnel Client・既存プロファイル・runtimeを確認する。秘密値を含む設定全文や環境変数一覧を表示しない。
 モデルのキャッシュがあるだけでは推論成功としない。使える資源は再利用する。
 
-新規導入では、リリースZIP内の `references/mcp-commit.txt` に記録されたコミットを使う。
-ユーザーが明示したPR・版は優先する。既存の接続や作業中のコードは自動で切り替えず、
-版が違う場合はその旨を伝える。SKILLだけの更新ではMCP本体を変更しない。
+### 新規導入するMCP本体の選び方
 
-初回のZIPに記録されたコミットは導入時の基準に限る。以後の本体の版は
-[接続管理](operations.md) の配置記録を優先し、ZIPの版へ戻さない。
-利用者が版の固定を指定した導入先には `git rev-parse --git-path thai-dialogue-pinned` が示す場所に
-空の固定マーカーを置く。通常の初回導入でコミットを指定するだけなら固定扱いにしない。
+1. リリースZIP内の `references/mcp-commit.txt` は、このSKILLを配布したコミットID。
+   公式の公開済みリリースのうち、このIDと一致するタグを調べ、SKILLのバージョンを特定する。
+   注釈付きタグはコミットまでたどる。情報がない開発用ZIPや一致が一意でない場合は推測しない。
+2. [接続管理](operations.md) の「互換性の読み方」に従い、このSKILLに対応する
+   `compatible` のうち公開済みの最新の安定バージョンを選ぶ。公式タグが指すコミットIDを確認する。
+   未確認なら取得を保留する。ユーザーが明示したPRやバージョンは別に扱い、互換性が未確認なら伝える。
+3. 既存のインストール先や作業中のコードにはこの手順を使わない。既存の本体のバージョンは
+   更新ツールで確認する。SKILLだけの更新ではMCP本体を変更しない。
 
-次の例は、リリースZIPから未導入のMCPを新しい保存先に取得する場合に限る。
-照合に失敗した場合は依存導入に進まない。旧版や開発用ZIPに記録がないときは、
-配布元のコミットまたは利用者の指定版を確認して取得する。
+次は新しい保存先への初回導入例。`THAI_MCP_REVISION` は手順2で選んだ本体のコミットID。
+照合に失敗した場合は依存導入に進まない。
 
 ```sh
 (
   set -eu
-  revision=$(cat "$THAI_DRILL_SKILL/references/mcp-commit.txt")
+  revision=$THAI_MCP_REVISION
   test "${#revision}" -eq 40
   printf '%s\n' "$revision" | grep -Eq '^[0-9a-f]{40}$'
   git clone --no-checkout https://github.com/cre-chan/thai-dialogue-mcp.git "$THAI_MCP_REPO"
