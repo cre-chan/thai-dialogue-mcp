@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from importlib.resources import files
 from pathlib import Path
 from typing import Annotated, Literal
@@ -51,8 +52,9 @@ def text_result(data: dict, *, error: bool = False) -> CallToolResult:
     )
 
 
-PLAYER_URI = "ui://thai-dialogue/player-v1.5.html"
+PLAYER_TEMPLATE = "ui://thai-dialogue/player-{digest}.html"
 PREVIOUS_PLAYER_URIS = (
+    "ui://thai-dialogue/player-v1.5.html",
     "ui://thai-dialogue/player-v1.4.html",
     "ui://thai-dialogue/player-v1.3.html",
     "ui://thai-dialogue/player-v1.2.html",
@@ -119,22 +121,34 @@ def create_server(
     # One running generation; additional calls wait without blocking the event loop.
     generation_lock = asyncio.Lock()
 
+    # Snapshot once so replacing the file cannot change an already advertised card.
+    source = files("thai_dialogue_mcp").joinpath("player.html").read_bytes()
+    digest = hashlib.sha256(source).hexdigest()
+    player_uri = PLAYER_TEMPLATE.format(digest=digest)
+    # Stamp the card itself, independent of the tool result sent to a cached card.
+    html = source.decode("utf-8").replace("__PLAYER_ID__", digest[:12])
+    card_meta = {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}}
+    mime = "text/html;profile=mcp-app"
+
     def audio_player() -> str:
         """Inline Thai listening player with no external assets."""
-        return files("thai_dialogue_mcp").joinpath("player.html").read_text(encoding="utf-8")
+        return html
 
-    # Older conversations may still reference the previous template.
-    for uri in (PLAYER_URI, *PREVIOUS_PLAYER_URIS):
-        mcp.resource(
-            uri,
-            mime_type="text/html;profile=mcp-app",
-            meta={"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
-        )(audio_player)
+    for uri in (player_uri, *PREVIOUS_PLAYER_URIS):
+        mcp.resource(uri, mime_type=mime, meta=card_meta)(audio_player)
+
+    @mcp.resource(PLAYER_TEMPLATE, mime_type=mime, meta=card_meta)
+    def previous_player(digest: str) -> str:
+        """Serve the compatible current card to stale tool definitions."""
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("Invalid player identifier")
+        return html
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def list_tts_providers() -> dict:
         """List the three TTS options and their voices/setup, without loading models or calling APIs."""
         return {
+            "player_uri": player_uri,
             "default_provider": default_provider,
             "providers": [
                 {
@@ -158,7 +172,7 @@ def create_server(
         }
 
     @mcp.tool(
-        meta={"ui": {"resourceUri": PLAYER_URI}, "openai/outputTemplate": PLAYER_URI},
+        meta={"ui": {"resourceUri": player_uri}, "openai/outputTemplate": player_uri},
         annotations=ToolAnnotations(
             readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
         )

@@ -2,6 +2,7 @@
 const { test, before, after } = require("node:test");
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
+const { execFileSync } = require("node:child_process");
 const { readFileSync } = require("node:fs");
 const { chromium } = require("playwright");
 
@@ -34,7 +35,7 @@ before(async () => {
 });
 after(() => browser?.close());
 
-async function mount(t, result, initialGlobals) {
+async function mount(t, result, initialGlobals, card = html) {
   const page = await browser.newPage();
   t.after(() => page.close());
   page.setDefaultTimeout(5000);
@@ -62,7 +63,7 @@ async function mount(t, result, initialGlobals) {
     });
     iframe.srcdoc = initialGlobals ? html.replace("<script>",
       "<script>window.openai = " + JSON.stringify(initialGlobals) + ";</script><script>") : html;
-  }, { html, result, initialGlobals });
+  }, { html: card, result, initialGlobals });
   const frame = page.frames()[1];
   await frame.locator("summary").click();
   await frame.locator("pre").filter({ hasText: "初期化応答：あり" }).waitFor({ timeout: 4000 });
@@ -86,6 +87,39 @@ test("listen without network, disk-backed audio, or a visible script", async t =
   await progress();
   await frame.getByRole("button", { name: "再生", exact: true }).waitFor();
   assert.equal(await seek.inputValue(), "0");
+});
+
+// Opt in with a Python interpreter containing the test dependencies and soundfile.
+// Read the exact v1.5 card from Git, without maintaining a second copy of the player.
+test("cached v1.5 plays the current MCP's FLAC response", {
+  skip: !process.env.THAI_TEST_PYTHON
+}, async t => {
+  const legacy = execFileSync("git", [
+    "show", "40daac3d37fd93924b9370c91e31632f0133ba2d:src/thai_dialogue_mcp/player.html"
+  ], { cwd: __dirname, encoding: "utf8" });
+  const output = execFileSync(process.env.THAI_TEST_PYTHON, ["-c", `
+import asyncio, sys
+sys.path.insert(0, "../src")
+from test_audio import FakeEngine, create_server, create_connected_server_and_client_session, turns
+
+async def run():
+    server = create_server(renderer=FakeEngine(12))
+    async with create_connected_server_and_client_session(server) as client:
+        result = await client.call_tool("synthesize_thai_dialogue", {
+            "turns": [t.model_dump() for t in turns()], "save_files": False,
+        })
+        assert not result.isError and result.meta["wire_format"] == "flac"
+        print(result.model_dump_json(by_alias=True, exclude_none=True))
+
+asyncio.run(run())
+`], { cwd: __dirname, encoding: "utf8", maxBuffer: 2 * 1024 * 1024 });
+  const frame = await mount(t, JSON.parse(output), null, legacy);
+  assert.match(await frame.locator("summary").innerText(), /v1\.5/);
+  const report = frame.locator("pre");
+  await report.filter({ hasText: "デコード成功" }).waitFor();
+  assert.match(await report.innerText(), /ハッシュ一致/);
+  await frame.getByRole("button").click();
+  await frame.waitForFunction(() => Number(document.querySelector("input").value) > 0.1);
 });
 
 const audio = clip();

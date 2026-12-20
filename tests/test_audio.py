@@ -5,6 +5,7 @@ import io
 import json
 import sys
 import wave
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -156,12 +157,15 @@ def test_player_resource_and_private_listening_result(tmp_path, delivery):
             delivery_field = tool.inputSchema["properties"]["audio_delivery"]
             assert delivery_field["default"] == "meta"
             assert set(delivery_field["enum"]) == {"meta", "audio_content"}
-            assert uri == tool.meta["openai/outputTemplate"] == "ui://thai-dialogue/player-v1.5.html"
+            assert uri == tool.meta["openai/outputTemplate"]
+            options = await client.call_tool("list_tts_providers", {})
+            assert json.loads(options.content[0].text)["player_uri"] == uri
             resource = next(r for r in (await client.list_resources()).resources if str(r.uri) == uri)
             card = (await client.read_resource(resource.uri)).contents[0]
-            legacy = await client.read_resource("ui://thai-dialogue/player-v1.html")
-            assert legacy.contents[0].text == card.text
-            assert "受信診断" in card.text
+            for version in ("v1", "v1.1", "v1.2", "v1.3", "v1.4", "v1.5"):
+                legacy = await client.read_resource(f"ui://thai-dialogue/player-{version}.html")
+                assert legacy.contents[0].text == card.text
+            assert "__PLAYER_ID__" not in card.text
             assert card.mimeType == "text/html;profile=mcp-app"
             assert "ui/notifications/tool-result" in card.text
             assert not card.meta["ui"]["csp"]["connectDomains"]
@@ -259,6 +263,53 @@ def test_without_flac_large_wav_is_intact_but_can_exceed_codex_event(monkeypatch
     wav, payload, fmt, size = card_result(902_924)
     assert fmt == "wav" and payload == wav
     assert size > 1024 * 1024
+
+
+def test_player_uri_tracks_packaged_html_only(tmp_path, monkeypatch):
+    source = Path(__file__).parents[1] / "src/thai_dialogue_mcp/player.html"
+    original = source.read_bytes()
+    updated = original.replace(b"</style>", b"/* new CSS */</style>")
+    path = tmp_path / "player.html"
+    monkeypatch.setattr("thai_dialogue_mcp.server.files", lambda package: tmp_path)
+
+    async def check(server, expected, old_uri=None):
+        digest = hashlib.sha256(expected).hexdigest()
+        uri = f"ui://thai-dialogue/player-{digest}.html"
+        async with create_connected_server_and_client_session(server) as client:
+            tools = (await client.list_tools()).tools
+            cards = [
+                t for t in tools
+                if (t.meta or {}).get("ui") or "openai/outputTemplate" in (t.meta or {})
+            ]
+            assert cards
+            for tool in cards:
+                assert tool.meta["ui"]["resourceUri"] == tool.meta["openai/outputTemplate"] == uri
+            card = (await client.read_resource(uri)).contents[0]
+            assert card.text == expected.decode().replace("__PLAYER_ID__", digest[:12])
+            assert f"受信診断 · {digest[:12]}" in card.text
+            if old_uri:
+                assert uri != old_uri
+                fallback = (await client.read_resource(old_uri)).contents[0]
+                assert fallback.text == card.text
+                assert fallback.mimeType == card.mimeType and fallback.meta == card.meta
+            for _ in range(2):
+                result = await client.call_tool(
+                    "synthesize_thai_dialogue", {"turns": [t.model_dump() for t in turns()]}
+                )
+                assert not result.isError
+                options = await client.call_tool("list_tts_providers", {})
+                assert json.loads(options.content[0].text)["player_uri"] == uri
+        return uri
+
+    def server(seconds):
+        return create_server(renderer=FakeEngine(seconds), output_dir=tmp_path)
+
+    path.write_bytes(original)
+    running = server(6)
+    uri = asyncio.run(check(server(7), original))
+    path.write_bytes(updated)
+    assert asyncio.run(check(running, original)) == uri
+    asyncio.run(check(server(6), updated, uri))
 
 
 def test_flac_matches_cached_player_checks_on_both_bridges(tmp_path):

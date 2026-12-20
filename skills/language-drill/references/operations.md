@@ -84,3 +84,16 @@ SKILLだけの削除は、対象のlanguage-drill-で始まる3ディレクト�
 [OpenAIのAPIキー](https://platform.openai.com/settings/organization/api-keys)、
 [GeminiのAPIキー](https://aistudio.google.com/api-keys)、
 [ChatGPT Plugins](https://chatgpt.com/plugins)。
+
+## 再生カードの版を照合する
+
+1. 同じ接続で `list_tts_providers` の `player_uri` を読む。URIの `player-` に続く64文字は、
+   表示用の識別子を埋め込む前の `player.html` 全体（CSS・JavaScript込み）のSHA-256。
+   起動先を読める場合はそのファイルのSHA-256と比較する。未通知・配置版と不一致なら、
+   接続先と次回起動の状況を先に確認する。強制再起動や設定変更はしない。
+2. 新しい練習で表示されたカードの「受信診断」の12文字とハッシュの先頭12文字を照合する。
+   過去の会話のカードは判定に使わない。ツール定義を確認できる場合は `synthesize_thai_dialogue` の
+   `_meta.ui.resourceUri` と `_meta["openai/outputTemplate"]` も通知URIと比較する。
+3. 新版の稼働を確認し、新規カードが旧版（例：v1.5）かツール定義が古い場合だけ、
+   ChatGPTの「ツールを更新」を案内する。更新前後の識別子と実際の再生結果を別々に記録する。
+   カード未表示や音声欠落だけでキャッシュが原因と断定しない。再登録や許可の変更は行わない。
