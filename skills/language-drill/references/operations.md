@@ -84,3 +84,28 @@ SKILLだけの削除は、対象のlanguage-drill-で始まる3ディレクト�
 [OpenAIのAPIキー](https://platform.openai.com/settings/organization/api-keys)、
 [GeminiのAPIキー](https://aistudio.google.com/api-keys)、
 [ChatGPT Plugins](https://chatgpt.com/plugins)。
+
+## 再生カードのバージョンを確認する
+
+MCP本体を更新した後、ChatGPTに新しく表示された再生カードが、稼働中のMCPが提供するカードと
+同じかを調べる。過去の会話に残っているカードは使わない。
+
+1. 同じ接続で `list_tts_providers` を呼び、`player_uri` の `player-` に続く先頭12文字を読む。
+   例えば `…/player-abc123def456…html` なら、比べる文字列は `abc123def456`。
+2. 新しい音声練習で表示されたカードの「受信診断」を開き、見出しの12文字と比べる。
+   AIから画面が見えない場合は、この識別子だけをユーザーに尋ねる。
+3. 一致すれば、表示中のカードと稼働中のMCPが示すバージョンは同じと判断する。
+   音声を実際に再生できたかは別に記録する。
+
+### 識別子が一致しない場合
+
+- まず接続先と、更新後のMCPが起動したかを調べる。インストール先を読める場合は、
+  `player.html` 全体のSHA-256と、`player_uri` の `player-` に続く64文字を比べる。
+  `player_uri` がない場合やファイルと一致しない場合は、強制再起動や設定変更をしない。
+- ツール定義を読める場合は、`synthesize_thai_dialogue` の `_meta.ui.resourceUri` と
+  `_meta["openai/outputTemplate"]` がともに `player_uri` と一致するかを調べる。
+- 更新後のMCPが稼働していて、新しく表示したカードが以前のバージョン（例：v1.5）のままか、
+  ツール定義が古い場合に限り、ChatGPTの「ツールを更新」を案内する。
+  更新前後の識別子と再生結果をそれぞれ記録する。接続の再登録や許可の変更は行わない。
+
+カードが表示されない場合や音声が届かない場合は、その症状だけでキャッシュが原因と判断しない。

@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from importlib.resources import files
 from pathlib import Path
 from typing import Annotated, Literal
@@ -51,23 +52,25 @@ def text_result(data: dict, *, error: bool = False) -> CallToolResult:
     )
 
 
-PLAYER_URI = "ui://thai-dialogue/player-v1.5.html"
+# カードの内容が変わったときだけURIを変える。過去のツール定義が使う固定URIも引き続き受け付ける。
+PLAYER_TEMPLATE = "ui://thai-dialogue/player-{digest}.html"
 PREVIOUS_PLAYER_URIS = (
+    "ui://thai-dialogue/player-v1.5.html",
     "ui://thai-dialogue/player-v1.4.html",
     "ui://thai-dialogue/player-v1.3.html",
     "ui://thai-dialogue/player-v1.2.html",
     "ui://thai-dialogue/player-v1.1.html",
     "ui://thai-dialogue/player-v1.html",
 )
-# Parts share one response. Splitting bounds individual strings, not total bytes.
+# 全断片を1つの応答で返す。分割で短くなるのは個々の文字列だけで、応答全体のサイズは減らない。
 BASE64_PART_SIZE = 8192
-# 720,000 bytes expand to 960,000 Base64 characters, leaving room for JSON
-# in a 1 MiB Codex event. This triggers compression, not a universal file limit.
+# 720,000バイトのWAVはBase64で960,000文字になり、1 MiBのイベントにJSONを入れる余地がある。
+# これを超えたら圧縮を試みる。クライアント共通の受信上限を示す値ではない。
 INLINE_WAV_LIMIT = 720_000
 
 
 def player_payload(wav: bytes) -> tuple[str, bytes]:
-    """Losslessly shrink large PCM WAVs in memory, using Wayu's existing dependency."""
+    """大きなPCM WAVをメモリ上で可逆圧縮し、元より小さくなる場合だけFLACを返す。"""
     if len(wav) <= INLINE_WAV_LIMIT:
         return "wav", wav
     try:
@@ -78,7 +81,7 @@ def player_payload(wav: bytes) -> tuple[str, bytes]:
             sf.write(out, samples, rate, format="FLAC", subtype="PCM_16")
             compressed = out.getvalue()
     except (ImportError, OSError, RuntimeError, ValueError):
-        # Providers without libsndfile can still use the original WAV.
+        # libsndfileがない環境や変換に失敗した場合も、元のWAVをそのまま返せる。
         return "wav", wav
     return ("flac", compressed) if len(compressed) < len(wav) else ("wav", wav)
 
@@ -91,6 +94,7 @@ class DialogueServer(FastMCP):
         except ToolError as exc:
             if not isinstance(exc.__cause__, ValidationError):
                 raise
+            # 台本や訳文がエラー応答に混ざらないよう、入力値やエラーの詳細を除き、項目の位置だけを返す。
             errors = exc.__cause__.errors(include_input=False, include_context=False)
             return text_result(
                 {"error": "invalid_request", "fields": [e["loc"] for e in errors]}, error=True
@@ -116,25 +120,42 @@ def create_server(
     )
     destination = output_dir or Path(os.getenv("THAI_MCP_OUTPUT_DIR", "output")).resolve()
     engine = renderer or ProviderPool(destination, offline=offline)
-    # One running generation; additional calls wait without blocking the event loop.
+    # 合成は一度に1件だけ実行し、後続の呼び出しはイベントループを止めずに待つ。
     generation_lock = asyncio.Lock()
+
+    # 起動時にCSSとJavaScriptを含むHTMLを一度だけ読み、元のバイト列からURIを決める。
+    # 実行中にファイルが上書きされても、通知済みのURIと返すHTMLの組み合わせを保つ。
+    source = files("thai_dialogue_mcp").joinpath("player.html").read_bytes()
+    digest = hashlib.sha256(source).hexdigest()
+    player_uri = PLAYER_TEMPLATE.format(digest=digest)
+    # ハッシュの計算後に先頭12文字を「受信診断」に埋め込む。キャッシュに残ったカードが
+    # 新しい音声を受け取っても、表示される識別子はそのカード自身のものになる。
+    html = source.decode("utf-8").replace("__PLAYER_ID__", digest[:12])
+    card_meta = {"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}}
+    mime = "text/html;profile=mcp-app"
 
     def audio_player() -> str:
         """Inline Thai listening player with no external assets."""
-        return files("thai_dialogue_mcp").joinpath("player.html").read_text(encoding="utf-8")
+        return html
 
-    # Older conversations may still reference the previous template.
-    for uri in (PLAYER_URI, *PREVIOUS_PLAYER_URIS):
-        mcp.resource(
-            uri,
-            mime_type="text/html;profile=mcp-app",
-            meta={"ui": {"csp": {"connectDomains": [], "resourceDomains": []}}},
-        )(audio_player)
+    # v1〜v1.5の固定URIからも、現在のHTMLを同じMIMEタイプと通信制限で取得できる。
+    for uri in (player_uri, *PREVIOUS_PLAYER_URIS):
+        mcp.resource(uri, mime_type=mime, meta=card_meta)(audio_player)
+
+    @mcp.resource(PLAYER_TEMPLATE, mime_type=mime, meta=card_meta)
+    def previous_player(digest: str) -> str:
+        """Serve the compatible current card to stale tool definitions."""
+        # 過去のハッシュ入りURIにも現在のカードを返す。受け取った値をファイル名には使わない。
+        if not re.fullmatch(r"[0-9a-f]{64}", digest):
+            raise ValueError("Invalid player identifier")
+        return html
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def list_tts_providers() -> dict:
         """List the three TTS options and their voices/setup, without loading models or calling APIs."""
         return {
+            # 稼働中のMCPが提供するカードと、実際に画面に出たカードの識別子を照合するために返す。
+            "player_uri": player_uri,
             "default_provider": default_provider,
             "providers": [
                 {
@@ -158,7 +179,8 @@ def create_server(
         }
 
     @mcp.tool(
-        meta={"ui": {"resourceUri": PLAYER_URI}, "openai/outputTemplate": PLAYER_URI},
+        # MCP AppsとChatGPTのどちらが参照しても、登録済みの同じカードを開く。
+        meta={"ui": {"resourceUri": player_uri}, "openai/outputTemplate": player_uri},
         annotations=ToolAnnotations(
             readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=True
         )
@@ -214,7 +236,7 @@ def create_server(
                     {"error": exc.code, "provider": request.provider, "message": str(exc)},
                     error=True,
                 )
-            except Exception as exc:  # noqa: BLE001 -- isolate optional speech-library failures
+            except Exception as exc:  # noqa: BLE001 -- 音声ライブラリの例外を呼び出し元に直接返さない
                 return text_result(
                     {
                         "error": "synthesis_failed",
@@ -256,7 +278,7 @@ def create_server(
                 "model_license": CATALOG[request.provider]["license"],
                 "api_requests": len(turns) if request.provider == "gemini" else 0,
                 "ai_generated": True,
-                # Per-call state at synthesis time. Client compatibility is tested separately.
+                # 合成時点では、クライアントが音声を再生できたかは分からない。
                 "playback": "unconfirmed",
                 "audio_delivery": audio_delivery,
                 "audio_bytes": len(result.wav),
@@ -275,7 +297,7 @@ def create_server(
                         encoding="utf-8",
                     )
                 except OSError:
-                    # The audio is still usable. Do not trigger a second paid synthesis.
+                    # 保存に失敗しても合成済みの音声は返せる。再合成で二重に課金されるのを防ぐ。
                     metadata["save_error"] = "write_failed"
                     for path in (wav_path, json_path):
                         try:
@@ -291,7 +313,7 @@ def create_server(
             metadata.update(wire_format=wire_format, wire_bytes=len(payload))
             response = text_result(metadata)
             encoded = base64.b64encode(payload).decode("ascii")
-            # ChatGPT maps structuredContent to toolOutput. Never put the WAV or script there.
+            # ChatGPTのtoolOutputに渡るstructuredContentには音声本体や台本を入れない。
             response.structuredContent = {
                 key: metadata[key]
                 for key in (
@@ -302,18 +324,16 @@ def create_server(
             if audio_delivery == "meta":
                 wire_hash = hashlib.sha256(payload).hexdigest()[:16]
                 if wire_format == "flac":
-                    # Cached v1.3 players validate the received bytes against these
-                    # two legacy fields in either bridge. Keep the source WAV
-                    # properties separate, including in the original text report.
+                    # v1.3のカードは受信データをaudio_bytesとwav_sha256で照合する。
+                    # FLACを送るときはこの2項目をFLACに合わせ、元のWAVの値を別の項目に残す。
                     response.structuredContent.update(
                         original_wav_bytes=metadata["audio_bytes"],
                         original_wav_sha256=metadata["wav_sha256"],
                         audio_bytes=len(payload),
                         wav_sha256=wire_hash,
                     )
-                # FastMCP serializes response.meta as _meta. The host forwards it to the
-                # card, which joins the parts in order and decodes them using Web Audio.
-                # No second audio block, follow-up request or retrieval cache.
+                # FastMCPはresponse.metaを_metaとして送る。カードは断片を順番に結合して再生する。
+                # 同じ音声をAudioContentで重ねて送ったり、再取得用に保存したりしない。
                 response.meta = {
                     **response.structuredContent,
                     "wire_sha256": wire_hash,
