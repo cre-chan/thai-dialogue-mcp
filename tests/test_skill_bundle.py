@@ -23,6 +23,7 @@ class SkillBundleTest(unittest.TestCase):
         self.root = Path(directory.name)
 
     def test_release_is_reproducible_and_self_contained(self):
+        # 同じ原本とコミットから出力先を変えても、同一のZIPと正しいチェックサムが得られることを確認する。
         revision = "ab" * 20
         first, second = [
             builder.build(self.root / folder / "language-drill-skills.zip", revision=revision)
@@ -35,6 +36,7 @@ class SkillBundleTest(unittest.TestCase):
                 path.with_suffix(".zip.sha256").read_text(), f"{digest}  {path.name}\n"
             )
 
+        # 展開前に、ZIPの破損、配布フォルダ外へのパス、対象の3つのSKILLの過不足を検出する。
         names = {
             "language-drill-setup",
             "language-drill-practice",
@@ -48,6 +50,7 @@ class SkillBundleTest(unittest.TestCase):
             self.assertEqual({Path(n).parts[1] for n in archive.namelist()}, names)
             archive.extractall(self.root / "extracted")
 
+        # 単独で導入できるよう、各SKILL内にMCPのコミットID、参照資料、必要な補助スクリプトが揃うことを確認する。
         for name in names:
             skill = self.root / "extracted/language-drill-skills" / name
             self.assertIn(f"name: {name}\n", (skill / "SKILL.md").read_text())
@@ -67,10 +70,12 @@ class SkillBundleTest(unittest.TestCase):
                     self.assertTrue((skill / f"scripts/{script}.py").is_file())
 
     def test_local_build_does_not_claim_a_release_revision(self):
+        # コミット未指定の開発用ZIPで、導入するMCPの版が誤って固定されるのを防ぐ。
         with zipfile.ZipFile(builder.build(self.root / "local.zip")) as archive:
             self.assertFalse(any(n.endswith("mcp-commit.txt") for n in archive.namelist()))
 
     def test_invalid_revision_writes_nothing(self):
+        # 不正な形式のコミットIDを拒否し、誤配布につながるZIPやチェックサムを残さないことを確認する。
         for value in ("", "main", "a" * 39, "a" * 40 + "\n"):
             with self.assertRaises(ValueError):
                 builder.build(self.root / "invalid.zip", revision=value)
