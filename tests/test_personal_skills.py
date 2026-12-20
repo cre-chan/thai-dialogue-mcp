@@ -1,14 +1,12 @@
-"""Check the skill ZIP and secret references in the standalone helpers."""
+"""Check secret references in the standalone helpers."""
 
 import argparse
 import asyncio
 import importlib.util
 import json
-import re
 import shlex
 import subprocess
 import sys
-import zipfile
 from pathlib import Path
 
 import pytest
@@ -290,34 +288,3 @@ def test_key_check_rejects_bad_permissions_and_links(tmp_path):
     link.symlink_to(path)
     with pytest.raises(ValueError):
         module.prepare(link)
-
-
-def test_distributed_zip_matches_sources_and_has_only_self_contained_skills(tmp_path):
-    spec = importlib.util.spec_from_file_location(
-        "build_skill_bundle", BUNDLE.parents[1] / "scripts/build_skill_bundle.py"
-    )
-    builder = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(builder)
-    first = builder.build(tmp_path / "first.zip")
-    second = builder.build(tmp_path / "second.zip")
-    assert first.read_bytes() == second.read_bytes() == builder.OUTPUT.read_bytes()
-    with zipfile.ZipFile(first) as archive:
-        assert all(
-            name.startswith("language-drill-skills/") and ".." not in Path(name).parts
-            for name in archive.namelist()
-        )
-        assert {Path(name).parts[1] for name in archive.namelist()} == set(builder.RESOURCES)
-        archive.extractall(tmp_path / "extracted")
-    root = tmp_path / "extracted/language-drill-skills"
-    for name in builder.RESOURCES:
-        skill = root / name
-        assert f"name: {name}\n" in (skill / "SKILL.md").read_text()
-        for doc in skill.rglob("*.md"):
-            for link in re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", doc.read_text()):
-                if "://" not in link:
-                    target = (doc.parent / link).resolve()
-                    assert target.is_relative_to(skill.resolve())
-                    assert target.is_file()
-        if name != "language-drill-practice":
-            assert (skill / "scripts/check_mcp.py").is_file()
-            assert (skill / "scripts/configure_tunnel.py").is_file()

@@ -9,3 +9,5 @@ output/
 !.env.example
 .cache/
 voices/
+/dist/
+/skills/language-drill/download/language-drill-skills.zip

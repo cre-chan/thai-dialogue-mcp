@@ -28,13 +28,30 @@ uv、Git、対象MCP、希望モデルの準備状況、登録済みサーバー
 Tunnel Client・既存プロファイル・runtimeを確認する。秘密値を含む設定全文や環境変数一覧を表示しない。
 モデルのキャッシュがあるだけでは推論成功としない。使える資源は再利用する。
 
-MCPコードが未取得ならAIが公式リポジトリを取得し、必要な依存を入れる。
-ユーザーがPRや特定の配布版を指定した場合はそのコードを使用する。
+新規導入では、リリースZIP内の `references/mcp-commit.txt` に記録されたコミットを使う。
+ユーザーが明示したPR・版は優先する。既存の接続や作業中のコードは自動で切り替えず、
+版が違う場合はその旨を伝える。SKILLだけの更新ではMCP本体を変更しない。
+
+次の例は、リリースZIPから未導入のMCPを新しい保存先に取得する場合に限る。
+照合に失敗した場合は依存導入に進まない。旧版や開発用ZIPに記録がないときは、
+配布元のコミットまたは利用者の指定版を確認して取得する。
+
+```sh
+(
+  set -eu
+  revision=$(cat "$THAI_DRILL_SKILL/references/mcp-commit.txt")
+  test "${#revision}" -eq 40
+  printf '%s\n' "$revision" | grep -Eq '^[0-9a-f]{40}$'
+  git clone --no-checkout https://github.com/cre-chan/thai-dialogue-mcp.git "$THAI_MCP_REPO"
+  git -C "$THAI_MCP_REPO" checkout --detach "$revision"
+  test "$(git -C "$THAI_MCP_REPO" rev-parse HEAD)" = "$revision"
+)
+```
+
 Pythonは3.11、依存はuv.lockに従う。利用するextraをsyncとrunで揃える。
 CLTがmacOSと不整合ならAppleのソフトウェアアップデートか公式CLT更新を案内し、CLTを削除しない。
 
 ```sh
-git clone https://github.com/cre-chan/thai-dialogue-mcp.git "$THAI_MCP_REPO"
 uv --directory "$THAI_MCP_REPO" sync --locked --all-extras
 ```
 
