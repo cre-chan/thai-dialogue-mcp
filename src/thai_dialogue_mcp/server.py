@@ -1,3 +1,5 @@
+"""タイ語会話の音声生成と再生カードを提供し、stdio 接続では更新ツールも公開する。"""
+
 from __future__ import annotations
 
 import argparse
@@ -48,6 +50,10 @@ do not present that path as a downloadable URL to a remote ChatGPT user.
 
 
 def text_result(data: dict, *, error: bool = False) -> CallToolResult:
+    """辞書を JSON テキスト1件の MCP 応答に変換し、error を isError に反映する。
+
+    例えば text_result({"error": "invalid_request"}, error=True) は入力エラーを返す。
+    """
     return CallToolResult(
         isError=error, content=[TextContent(type="text", text=json.dumps(data, ensure_ascii=False))]
     )
@@ -69,7 +75,11 @@ INLINE_WAV_LIMIT = 720_000
 
 
 def player_payload(wav: bytes) -> tuple[str, bytes]:
-    """Losslessly shrink large PCM WAVs in memory, using Wayu's existing dependency."""
+    """再生カードに渡す音声を (形式名, バイト列) で返す。
+
+    720,000 バイト以下の PCM WAV は ("wav", wav) のまま返す。
+    それを超える場合も、メモリ内での可逆圧縮で小さくなったときだけ FLAC を選ぶ。
+    """
     if len(wav) <= INLINE_WAV_LIMIT:
         return "wav", wav
     try:
@@ -86,7 +96,14 @@ def player_payload(wav: bytes) -> tuple[str, bytes]:
 
 
 class DialogueServer(FastMCP):
+    """更新ツールの引数を制限し、入力エラーの応答に台本が混ざるのを防ぐ。"""
+
     async def call_tool(self, name, arguments):
+        """ツール名と引数の辞書を受け取り、FastMCP の実行結果を返す。
+
+        更新ツールに url などの未定義の引数を渡した場合や入力検証に失敗した場合は
+        invalid_request を返す。検証エラーでは該当フィールドの位置だけを示し、入力値は伏せる。
+        """
         allowed = {
             "check_for_updates": {"skill_revision"},
             "update_mcp": {
@@ -108,6 +125,11 @@ class DialogueServer(FastMCP):
 
 
 def register_updates(mcp, generation_lock, provider):
+    """サーバー mcp に確認と更新の2ツールを登録する。戻り値はない。
+
+    音声生成と同じ generation_lock を使い、更新後は既定の provider で診断する。
+    起動中に導入状態が変わった場合は、新旧のコードの混在を避けるため起動を中止する。
+    """
     updater = Updater(ROOT, provider)
     if not PROBING and STARTED is not None:
         with installation_lock(ROOT, exclusive=False):
@@ -116,7 +138,14 @@ def register_updates(mcp, generation_lock, provider):
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=True))
     async def check_for_updates(skill_revision: str) -> dict:
-        """Check the official stable release using the SKILL's mcp-commit.txt. No files written."""
+        """公式の最新安定バージョンと SKILL の互換性を確認する。ファイルは変更しない。
+
+        skill_revision に使用中の SKILL の references/mcp-commit.txt のコミットIDを渡す。
+        戻り値は判定結果の辞書。例えば status が available なら latest_version と
+        latest_commit が更新候補で、requires_skill_update は SKILL の更新も必要かを示す。
+        current は更新不要、restart_pending は再起動待ち、skill_update_required は
+        SKILL のみ更新が必要。held の場合は reason を確認する。
+        """
         return await asyncio.to_thread(safe_call, updater.check, skill_revision)
 
     @mcp.tool(
@@ -130,10 +159,16 @@ def register_updates(mcp, generation_lock, provider):
         confirmed: StrictBool,
         prepared_skill_revision: str | None = None,
     ) -> dict:
-        """Overwrite this installation only after explicit user approval of the exact offer.
+        """ユーザーが明示的に承認した候補で、この MCP を上書きする。承認を推測しない。
 
-        For a joint update, first verify the SKILL ZIP and permissions on the client.
-        Pass its mcp-commit.txt as prepared_skill_revision. Never infer consent.
+        同じプロセスで直前に確認した latest_version と latest_commit をそれぞれ
+        approved_version と approved_commit に渡し、承認後だけ confirmed=true とする。
+        候補は確認から10分未満、1回限り。SKILL も更新する場合は先に端末側で ZIP と
+        書き込み権限を検証し、ZIP 内の mcp-commit.txt の値を prepared_skill_revision
+        に渡す。MCP だけの更新ではこの引数を省く。
+
+        成功時は status が restart_pending の辞書を返す。強制再起動はしない。
+        保留時は理由も返す。例えば音声生成中は {"status": "held", "reason": "busy"}。
         """
         if generation_lock.locked():
             return {"status": "held", "reason": "busy"}
@@ -154,6 +189,12 @@ def create_server(
     port: int = 3000,
     enable_updates: bool = False,
 ) -> FastMCP:
+    """ツールと再生カードを登録したサーバーを返す。通信の開始は呼び出し元が行う。
+
+    renderer は合成エンジン、output_dir は保存先、default_provider は既定の合成方式。
+    offline はローカルモデルの取得を制限し、host と port は HTTP 待受先を指定する。
+    例えば create_server(enable_updates=True) は更新用の2ツールも登録する。
+    """
     mcp = DialogueServer(
         "Thai Dialogue Audio",
         instructions=INSTRUCTIONS,
@@ -168,7 +209,7 @@ def create_server(
     generation_lock = asyncio.Lock()
 
     def audio_player() -> str:
-        """Inline Thai listening player with no external assets."""
+        """引数を取らず、同梱の player.html を外部素材不要の HTML 文字列として返す。"""
         return files("thai_dialogue_mcp").joinpath("player.html").read_text(encoding="utf-8")
 
     # Older conversations may still reference the previous template.
@@ -181,7 +222,11 @@ def create_server(
 
     @mcp.tool(annotations=ToolAnnotations(readOnlyHint=True, openWorldHint=False))
     def list_tts_providers() -> dict:
-        """List the three TTS options and their voices/setup, without loading models or calling APIs."""
+        """引数なしで既定の合成方式と3方式の声・依存関係・設定状況を辞書で返す。
+
+        例えば default_provider が wayu なら、方式を省略すると Wayu を使う。
+        providers に各方式の情報を含む。モデルの読み込みや API 呼び出しは行わない。
+        """
         return {
             "default_provider": default_provider,
             "providers": [
@@ -230,21 +275,22 @@ def create_server(
             Field(description="Default: meta for the card. Select audio_content for native WAV."),
         ] = "meta",
     ) -> CallToolResult:
-        """Synthesize a Thai A/B script into a 10-30 second WAV with two preset voices.
+        """タイ語の会話台本を合成し、実測10〜30秒の音声と生成結果を MCP 応答で返す。
 
-        Write the script yourself, using Thai script and number words.
-        Choose wayu/vachana for local synthesis, or gemini to send text to Google.
-        No reference audio needed. Discover preset voices with list_tts_providers.
-        target_seconds is advisory; successful
-        outputs always have an actual duration in [10, 30]. If too short/long,
-        revise the script according to the error's suggested_text_ratio and retry.
-        By default the card reads audio from _meta.audioBase64Parts. Only request
-        audio_delivery="audio_content" to return one native WAV block instead.
-        Never retry through another delivery mode automatically.
-        playback="unconfirmed" means the server cannot observe this clip being played.
-        Keep the original script for grading. Do not reveal it before the learner answers.
-        Leave save_files false unless the user asks to save both WAV and transcript JSON.
-        First use downloads the model; pre-download before connecting a remote agent.
+        turns には自分で作成した A/B 交互の2〜12発話を渡す。数字もタイ語で綴る。
+        1発話の例は {"speaker": "A", "text": "สวัสดีครับ"}。target_seconds は目標秒数
+        （既定20秒）、pause_ms は発話間の無音（既定250ミリ秒）。長さが範囲外なら
+        suggested_text_ratio を参考に台本を調整し、再試行は2回までとする。
+
+        provider はローカルの wayu / vachana、または本文を Google に送る gemini。
+        voice_a と voice_b は list_tts_providers の声から選べる。参照音声は不要。
+        初回にモデルを取得するため、リモート接続前にローカルモデルを準備する。
+
+        既定ではカード用の _meta.audioBase64Parts に音声を返す。audio_delivery が
+        "audio_content" のときだけ WAV を1件返す。別の受け渡し方式で自動再試行しない。
+        playback="unconfirmed" はサーバー側では再生を確認できないことを示す。
+        採点用の台本は学習者の解答まで伏せる。WAV と台本 JSON の保存を明示的に
+        依頼された場合だけ save_files を true にする。
         """
         request = DialogueRequest(
             turns=turns,
@@ -256,6 +302,7 @@ def create_server(
         )
         async with generation_lock:
             def render():
+                """共有ロックを保持して request の台本を合成し、音声・実測秒数・発話時刻を返す。"""
                 with installation_lock(ROOT, exclusive=False):
                     return engine.render(request)
 
@@ -384,6 +431,11 @@ def create_server(
 
 
 def main() -> None:
+    """コマンドライン引数に従ってモデルを準備するか、MCP を起動する。戻り値はない。
+
+    例えば --download-model --provider wayu は準備結果を表示して終了する。
+    通常は stdio で起動し、--transport streamable-http では更新ツールを公開しない。
+    """
     parser = argparse.ArgumentParser(description="Thai dialogue audio MCP (Wayu/Vachana/Gemini)")
     parser.add_argument("--transport", choices=["stdio", "streamable-http"], default="stdio")
     parser.add_argument("--host", default="127.0.0.1")
